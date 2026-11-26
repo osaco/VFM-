@@ -1139,8 +1139,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.on_toggle_fullscreen(move || {
             if let Some(u) = ui_weak.upgrade() {
                 let window = u.window();
-                window.set_fullscreen(!window.is_fullscreen());
+                let next = !window.is_fullscreen();
+                window.set_fullscreen(next);
+                // The idle rule differs in fullscreen (the cursor hides with the bars), so
+                // the UI needs to know the real window state.
+                u.set_is_fullscreen(next);
             }
+        });
+    }
+    {
+        // Pointer rules live in vfm-core so they are unit-tested; the UI calls them here.
+        ui.set_double_click_seek_seconds(vfm_core::DOUBLE_CLICK_SEEK_SECONDS);
+        ui.on_click_zone(|ratio| vfm_core::DoubleClickZone::from_ratio(ratio).code());
+        ui.on_chrome_may_hide(|pinned, over, playing, fullscreen| {
+            vfm_core::ChromeIdle {
+                pinned,
+                over_chrome: over,
+                playing,
+                fullscreen,
+            }
+            .should_hide()
         });
     }
     {
@@ -1269,6 +1287,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(u) = ui_weak.upgrade() {
                 u.set_volume_level(next);
                 u.set_muted(next == 0);
+                // Language-neutral percentage mirrors the wheel OSD and confirms the mute.
+                u.invoke_osd(String::new().into(), format!("{next}%").into());
             }
             if let Some(pp) = pip_weak.upgrade() {
                 pp.set_playing(p.is_playing());
@@ -1317,6 +1337,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let next = (u.get_volume_level() + step).clamp(0, 100);
             p.set_volume(next);
             u.set_volume_level(next);
+            // Wheel feedback: the percentage is language-neutral and matches the OSD style.
+            u.invoke_osd(String::new().into(), format!("{next}%").into());
         });
     }
     {

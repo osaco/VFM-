@@ -11,6 +11,7 @@ pub mod machine;
 pub mod open_media;
 pub mod opensubtitles;
 pub mod playlist;
+pub mod pointer;
 pub mod presets;
 pub mod progress;
 pub mod queue;
@@ -48,6 +49,7 @@ pub use opensubtitles::{
     DEFAULT_USER_AGENT as OPENSUBTITLES_USER_AGENT,
 };
 pub use playlist::Playlist;
+pub use pointer::{ChromeIdle, DoubleClickZone, DOUBLE_CLICK_SEEK_SECONDS};
 pub use presets::{
     load_all as load_presets, remove as remove_preset, rename as rename_preset, resolve_for_media,
     save as save_preset, AudioPreset, PlaybackPreset, Preset, PresetError, PresetPayload,

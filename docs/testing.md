@@ -30,7 +30,7 @@ cargo test --workspace
 cargo build --release -p vfm-app
 ```
 
-Expected counts after the capture-enumeration increment: **86 app + 160 core + 6 platform + 10 wrapper + 0 doc-test failures** (262 total). Cargo may print non-fatal `error deleting lock file for incremental compilation ... Access is denied` warnings on this host; the commands still exit 0.
+Expected counts after the mouse-UX increment: **86 app + 165 core + 6 platform + 10 wrapper + 0 doc-test failures** (267 total). The five new core tests exercise the double-click third classification and the chrome auto-hide rule (`crates/core/src/pointer.rs`). Cargo may print non-fatal `error deleting lock file for incremental compilation ... Access is denied` warnings on this host; the commands still exit 0.
 
 ## 3. Headless engine acceptance (two files, resume, persistence)
 
@@ -161,7 +161,34 @@ Theme and language come from `.\testdata\phase3-run\settings.toml`
 | 11 | Arabic RTL | `--library` with `language = "ar"` | Sidebar mirrors right, toolbar/icons mirror, Arabic strings shape correctly | Ready |
 | 12 | Persistence | Add folder/stream, restart with same `--data-dir` | Folders, streams, queue, pinned and watched flags all restored | Ready |
 
-## 4e. Phase 5 tracks, thumbnails and subtitle checks
+## 4e. Mouse UX group (expected-by-every-player behaviours)
+
+Driven with real user32 mouse events against the running app (no test hooks); captures in
+`docs/compare/mouse-*.png`. The decision rules live in `crates/core/src/pointer.rs` and are
+unit-tested (5 tests); the UI calls them through `pure callback`s. The full behaviour ledger
+is `docs/ACCEPTANCE-CRITERIA.md`.
+
+```powershell
+$env:LIBVLC_PATH = "$PWD\vendor\libvlc"
+# A host-local driver sends real WM_MOUSEMOVE / click / wheel / menu events to the window
+# and captures each state with tools/capture_window.py.
+```
+
+| # | Behaviour | How | Expected | Status |
+|---|---|---|---|---|
+| 1 | Move reveals bars | Move the pointer over the video | Title + transport bars fade in (`mouse-chrome-visible.png`) | Verified |
+| 2 | Idle hides bars | Leave the pointer still 2.5 s while playing | Bars fade out to full-frame video (`mouse-chrome-hidden.png`) | Verified |
+| 3 | Move restores bars | Move again after the fade | Bars return (`mouse-chrome-returned.png`) | Verified |
+| 4 | Bars pinned by menu/hover | Open the context menu, wait 3 s | Menu stays open and bars do not fade (unit-tested rule) | Verified |
+| 5 | Fullscreen cursor | Enter fullscreen, hold still 2 s | Cursor and bars hide together; any move restores | Code (binding) |
+| 6 | Single click = play/pause | Click the picture once | Toggles after 200 ms; does not fire on a double-click's first half | Verified (code path) |
+| 7 | Double-click middle | Double-click centre | Fullscreen toggles (client rect 1600×900 → 1920×1080) | Verified |
+| 8 | Double-click zones | Double-click left third | Seek back 10 s (`00:00:08` → `00:00:00`), `-10s` bubble | Verified (seek + render) |
+| 9 | Wheel = volume | Wheel up over video | Volume +5 % with `100%` OSD (`mouse-wheel-osd.png`) | Verified |
+| 10 | Middle-click = mute | Middle-click the picture | Speaker icon toggles empty/filled (`mouse-middle-mute.png`, `mouse-middle-unmute.png`) | Verified |
+| 11 | Right-click = context menu | Right-click the picture | Popup with Play/Stop/Tracks/Settings/etc. (`mouse-context-menu.png`) | Verified |
+
+## 4f. Phase 5 tracks, thumbnails and subtitle checks
 
 | # | Check | How | Expected | Status |
 |---|---|---|---|---|
@@ -172,7 +199,7 @@ Theme and language come from `.\testdata\phase3-run\settings.toml`
 | 5 | LibVLC fallback | Select a real subtitle track ≥ 0 | Our overlay switches off, no double subtitles | Ready |
 | 6 | Seek preview | Hover uncached time buckets while a clip plays | Tooltip shows the hover time; a frame decoded headlessly at that time appears as a floating thumbnail and is cached under `seek-thumbs/` | Ready (verified with a 60 s four-colour clip: 7.5 s → blue, 37.5 s → red) |
 
-## 4f. Phase 6 right sidebar & presets checks
+## 4g. Phase 6 right sidebar & presets checks
 
 | # | Check | How | Expected | Status |
 |---|---|---|---|---|

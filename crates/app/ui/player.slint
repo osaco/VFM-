@@ -115,6 +115,24 @@ export component PlayerWindow inherits Window {
 
     property <bool> chrome-pinned: false;
 
+    // Pointer state (Phase 12). The rules behind these live in vfm-core::pointer and are
+    // reached through the pure callbacks below, so the tested logic is the running logic.
+    // Mirrored from the shell so the idle rule can differ in fullscreen.
+    in-out property <bool> is-fullscreen: false;
+    // The pointer currently sits over the title bar or the control strip.
+    property <bool> over-chrome: false;
+    // A click is waiting out the double-click window before it becomes play/pause.
+    property <bool> click-pending: false;
+    // Short "+10s / -10s" bubble after a zone double-click.
+    property <bool> ripple-show: false;
+    property <length> ripple-x: 0px;
+    property <string> ripple-text: "";
+    property <bool> ripple-forward: true;
+    // Cursor follows the chrome: hidden with the bars in fullscreen, back on any move.
+    property <bool> cursor-hidden: root.is-fullscreen && !root.chrome-visible;
+    // Seek step for the left/right double-click zones, stamped from vfm-core.
+    in-out property <int> double-click-seek-seconds: 10;
+
     // Control-strip metrics measured from design/Player.png.
     property <length> bar-inset: 16px;
     property <length> icon-slot: Theme.player-icon-button;
@@ -233,6 +251,11 @@ export component PlayerWindow inherits Window {
     callback hide-ui();
     callback quit();
     callback minimize();
+    // Pure input decisions, implemented in Rust by vfm_core::pointer.
+    // Horizontal position of a double-click, 0..=1 -> 0 back, 1 toggle, 2 forward.
+    pure callback click-zone(float) -> int;
+    // pinned, over-chrome, playing, fullscreen -> may the chrome fade out?
+    pure callback chrome-may-hide(bool, bool, bool, bool) -> bool;
     callback toggle-maximize();
     callback volume-wheeled(float);
     pure callback accepts-drop(data-transfer) -> bool;
@@ -250,6 +273,28 @@ export component PlayerWindow inherits Window {
     function unpin-chrome() {
         root.chrome-pinned = false;
         hide-timer.running = true;
+    }
+    function hide-chrome-now() {
+        if (!root.chrome-may-hide(root.chrome-pinned, root.over-chrome, root.playing, root.is-fullscreen)) {
+            // Something still holds the chrome open (a menu, or the pointer on a bar).
+            // Re-arm instead of hiding, so it fades as soon as the pointer leaves.
+            hide-timer.running = true;
+            return;
+        }
+        root.chrome-visible = false;
+        root.over-chrome = false;
+    }
+    function seek-by(seconds: int) {
+        if (root.duration-ms <= 0) { return; }
+        let delta = (seconds * 1000.0) / (root.duration-ms * 1.0);
+        root.seek-changed(clamp(root.seek-position + delta, 0, 1));
+    }
+    function show-ripple(x: length, forward: bool) {
+        root.ripple-x = x;
+        root.ripple-forward = forward;
+        root.ripple-text = (forward ? "+" : "-") + root.double-click-seek-seconds + "s";
+        root.ripple-show = true;
+        ripple-timer.running = true;
     }
     function show-osd(key: string, action: string) {
         if !root.osd-enabled { return; }
@@ -279,11 +324,28 @@ export component PlayerWindow inherits Window {
     }
 
     hide-timer := Timer {
-        interval: 2s;
+        interval: 2500ms;
+        running: false;
+        triggered => { root.hide-chrome-now(); }
+    }
+    // A single click waits out the double-click window, so the second click of a
+    // double-click can cancel the play/pause instead of pausing first.
+    click-timer := Timer {
+        interval: 200ms;
         running: false;
         triggered => {
-            if (!root.chrome-pinned && root.playing) { root.chrome-visible = false; }
+            root.click-pending = false;
+            if (root.click-pause) { root.toggle-play(); }
         }
+    }
+    ripple-timer := Timer {
+        interval: 650ms;
+        running: false;
+        triggered => { root.ripple-show = false; }
+    }
+    // Starting playback begins the idle countdown even if the pointer never moves.
+    changed playing => {
+        if (root.playing) { hide-timer.running = true; }
     }
     osd-timer := Timer {
         interval: 900ms;
@@ -460,11 +522,36 @@ export component PlayerWindow inherits Window {
 
         surface := TouchArea {
             width: 100%; height: 100%;
-            clicked => { if (root.click-pause) { root.toggle-play(); } }
-            double-clicked => {
-                if (root.double-click-action == 1) { root.toggle-play(); }
-                else { root.toggle-fullscreen(); }
+            // In fullscreen the cursor fades out with the bars and returns on any move.
+            mouse-cursor: root.cursor-hidden ? MouseCursor.none : MouseCursor.default;
+            // Single click is deferred: firing play/pause immediately would also pause on
+            // the first half of every double-click.
+            clicked => {
+                if (!root.click-pause) { return; }
+                // Clicking the picture is also a sign the user is back: show the controls.
+                root.reveal-chrome();
+                root.click-pending = true;
+                click-timer.running = true;
             }
+            double-clicked => {
+                click-timer.running = false;
+                root.click-pending = false;
+                root.reveal-chrome();
+                let ratio = clamp(self.mouse-x / max(self.width, 1px), 0, 1);
+                let zone = root.click-zone(ratio);
+                if (zone == 0) {
+                    root.seek-by(-root.double-click-seek-seconds);
+                    root.show-ripple(self.mouse-x, false);
+                } else if (zone == 2) {
+                    root.seek-by(root.double-click-seek-seconds);
+                    root.show-ripple(self.mouse-x, true);
+                } else if (root.double-click-action == 1) {
+                    root.toggle-play();
+                } else {
+                    root.toggle-fullscreen();
+                }
+            }
+            // `moved` only fires while this TouchArea holds the pointer grab (dragging).
             moved => { root.reveal-chrome(); }
             scroll-event(event) => {
                 if (root.wheel-action == 1) {
@@ -475,12 +562,41 @@ export component PlayerWindow inherits Window {
                 return accept;
             }
             pointer-event(event) => {
-                if event.button == PointerEventButton.right && event.kind == PointerEventKind.down {
+                if (event.kind == PointerEventKind.move) {
+                    // Plain hovering reaches here, so the chrome really appears on mouse
+                    // movement instead of only while dragging.
+                    root.reveal-chrome();
+                    root.over-chrome = root.chrome-visible
+                        && (self.mouse-y <= Theme.player-topbar-height
+                            || self.mouse-y >= self.height - Theme.player-bottombar-height);
+                }
+                if (event.kind == PointerEventKind.down && event.button == PointerEventButton.middle) {
+                    root.toggle-mute();
+                }
+                if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
                     root.context-x = self.mouse-x;
                     root.context-y = self.mouse-y;
                     root.context-menu-show = true;
                     root.pin-chrome();
                 }
+            }
+        }
+
+        // Seek feedback for the double-click zones: a short bubble at the click point.
+        if root.ripple-show: Rectangle {
+            x: clamp(root.ripple-x - 34px, Theme.space-2, parent.width - 68px - Theme.space-2);
+            y: parent.height / 2 - 34px;
+            width: 68px; height: 68px;
+            border-radius: Theme.radius-pill;
+            background: #00000059;
+            Text {
+                text: root.ripple-text;
+                color: #FFFFFF;
+                font-family: Theme.font;
+                font-size: Theme.text-2;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
         }
 
