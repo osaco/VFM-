@@ -1,9 +1,13 @@
 # Keyboard shortcuts — VFM
 
 Runtime source of truth: `crates/core/src/hotkeys.rs` (`default_bindings()`), surfaced in the
-app by the Hotkeys dialog (Settings → Controls, or `--hotkeys`). Users can rebind every action;
-the table below is only the shipped default. Rebinding detects conflicts against
-`find_conflicts()` before accepting a combo.
+app by the Hotkeys dialog (Settings → Controls, or `--hotkeys`). The `Action` enum declares 42
+variants; 40 ship with a default binding, and `Play` / `Pause` ship unbound because `Space`
+already covers both. Users can rebind every action; the table below is only the shipped
+default. Rebinding detects conflicts against `find_conflicts()` before accepting a combo.
+
+Key names here use glyphs (`→`, `Ctrl+\`); the source spells them `ArrowRight` and `Ctrl+\\`
+because those strings are canonicalised by `normalize_combo()`.
 
 Notes that differ from other players (deliberate, to avoid double-binding a key):
 
