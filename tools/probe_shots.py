@@ -1,8 +1,24 @@
-"""Numeric audit of screenshots: black edge bands, coverage, and uniform-region checks."""
+"""Numeric audit of screenshots: black edge bands, coverage, and uniform-region checks.
+
+With no arguments it probes everything audit_screens.py captured under testdata/audit-out.
+Name a file to probe it, or give a bare name and it is looked up there first and then in
+docs/compare, so curated phase screenshots can be checked too.
+"""
 import os, sys
 from PIL import Image
 
-OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs", "compare")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCRATCH = os.path.join(ROOT, "testdata", "audit-out")
+CURATED = os.path.join(ROOT, "docs", "compare")
+
+def resolve(name):
+    if os.path.isabs(name) and os.path.exists(name):
+        return name
+    for d in (SCRATCH, CURATED):
+        p = os.path.join(d, name)
+        if os.path.exists(p):
+            return p
+    return None
 
 def bands(img, axis, thr=10, edge=None):
     """Length of uniform-black band from each edge along `axis`."""
@@ -22,8 +38,8 @@ def bands(img, axis, thr=10, edge=None):
     return top, bot
 
 def report(name):
-    p = os.path.join(OUT, name)
-    if not os.path.exists(p):
+    p = resolve(name)
+    if p is None:
         print(f"{name}: MISSING"); return
     img = Image.open(p).convert("RGB")
     w, h = img.size
@@ -41,5 +57,13 @@ def report(name):
                 black += 1
     print(f"  pure-black coverage: {100*black/tot:.1f}%")
 
-for n in sys.argv[1:] or sorted(f for f in os.listdir(OUT) if f.startswith("audit-")):
-    report(n)
+if sys.argv[1:]:
+    for n in sys.argv[1:]:
+        report(n)
+else:
+    names = sorted(os.listdir(SCRATCH)) if os.path.isdir(SCRATCH) else []
+    if not names:
+        print(f"nothing captured in {SCRATCH}; run tools/audit_screens.py first")
+    for n in names:
+        if n.endswith(".png"):
+            report(n)

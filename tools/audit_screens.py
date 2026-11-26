@@ -11,7 +11,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(ROOT, "target", "release", "VFM.exe")
 LIBVLC = os.path.join(ROOT, "vendor", "libvlc")
 DATA = r"D:\vfm-audit"
-OUT = os.path.join(ROOT, "docs", "compare")
+# Scratch output: gitignored, and the curated shots that ship live in docs/compare as
+# phase-N-*.png. Pass a second argument as the destination to write somewhere else.
+OUT = os.path.join(ROOT, "testdata", "audit-out")
 u = pw.user32; g = pw.gdi32
 pw.dpi_aware()
 
@@ -26,6 +28,7 @@ def make_png(path, w, h):
 
 def prepare():
     os.makedirs(DATA, exist_ok=True)
+    os.makedirs(OUT, exist_ok=True)
     src = r"D:\vfm-fs-test\settings.toml"
     text = open(src, encoding="utf-8").read()
     text = text.replace("onboarding_done = false", "onboarding_done = true")
@@ -91,7 +94,7 @@ def key(vk, times=1, gap=0.3):
         u.keybd_event(vk, 0, 0, 0); time.sleep(0.05)
         u.keybd_event(vk, 0, 2, 0); time.sleep(gap)
 
-def shot(name, args, wait=8.0, title=None, dblclick=False, f11=False, size=None):
+def shot(name, args, wait=8.0, title=None, dblclick=False, hotkey_f=False, size=None):
     kill_all()
     env = dict(os.environ); env["LIBVLC_PATH"] = LIBVLC
     p = subprocess.Popen([EXE, "--no-single-instance", "--data-dir", DATA] + args, env=env,
@@ -116,7 +119,7 @@ def shot(name, args, wait=8.0, title=None, dblclick=False, f11=False, size=None)
         time.sleep(1.5)
         if size:
             resize(hw, size[0], size[1]); time.sleep(1.2)
-        if dblclick or f11:
+        if dblclick or hotkey_f:
             force_fg(hw); time.sleep(0.5)
             if dblclick:
                 r = wintypes.RECT(); u.GetWindowRect(hw, ctypes.byref(r))
@@ -125,14 +128,14 @@ def shot(name, args, wait=8.0, title=None, dblclick=False, f11=False, size=None)
                 for _ in range(2):
                     u.mouse_event(0x0002, 0, 0, 0, 0); u.mouse_event(0x0004, 0, 0, 0, 0); time.sleep(0.05)
             else:
-                key(0x7A)  # F11
+                key(0x46)  # F: the shipped fullscreen binding, not F11
             time.sleep(2.2)
             u.SetCursorPos(2, 2); time.sleep(2.0)
         ws = wins_of(p.pid)
         for w in ws:
             if w[0] == hw:
                 print(f"{name:22s} {w[1][:20]:20s} {w[4]}x{w[5]} @ {w[2]},{w[3]}")
-        ok = grab(hw, os.path.join(OUT, f"audit-{name}.png"))
+        ok = grab(hw, os.path.join(OUT, f"{name}.png"))
         print("  ok" if ok else "  grab-failed", name)
     finally:
         p.terminate()
@@ -161,8 +164,10 @@ if which in ("all", "pages"):
     for i in range(5):
         shot(f"sidebar{i}", [wide, "--sidebar", str(i)], title="Vedio for me")
 if which in ("all", "fs"):
+    # Every fullscreen route: the double-click preference, the F hotkey, and the startup
+    # flag. Each should reach monitor size and cover it; probe_shots.py checks the padding.
     shot("fs-16x9-dbl", [wide], title="Vedio for me", dblclick=True)
-    shot("fs-16x9-f11", [wide], title="Vedio for me", f11=True)
+    shot("fs-16x9-fkey", [wide], title="Vedio for me", hotkey_f=True)
     shot("fs-portrait", ["--fullscreen", port], title="Vedio for me")
     shot("fs-4x3", ["--fullscreen", four], title="Vedio for me")
     shot("fs-16x9-flag", ["--fullscreen", wide], title="Vedio for me")
