@@ -282,6 +282,8 @@ export component VfmSeekBar inherits Rectangle {
     in property <bool> waveform-visible: false;
     callback seek-changed(float);
     callback hovered(float);
+    // Fired when the pointer leaves the bar so hover thumbnails/tooltips cannot stick.
+    callback hover-left();
 
     height: root.area-height;
 
@@ -385,6 +387,11 @@ export component VfmSeekBar inherits Rectangle {
                 } else {
                     root.hovered(clamp(Theme.rtl ? 1 - p : p, 0, 1));
                 }
+            }
+            // `changed` only accepts a plain property name, so it lives on the TouchArea
+            // itself instead of a dotted path from the component root.
+            changed has-hover => {
+                if (!self.has-hover) { root.hover-left(); }
             }
         }
     }
@@ -1009,6 +1016,45 @@ export component VfmSearchField inherits Rectangle {
             width: Theme.icon-size-sm; height: Theme.icon-size-sm;
             Text { text: "×"; color: Theme.text-secondary; font-size: Theme.text-4; horizontal-alignment: center; vertical-alignment: center; }
             TouchArea { width: 100%; height: 100%; clicked => { root.text = ""; } }
+        }
+    }
+}
+
+/// Plain single-line field with a real placeholder. Slint 1.19 removed TextInput's
+/// placeholder properties, so the hint is a layered Text that disappears on first input.
+export component VfmTextField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    callback accepted();
+    height: Theme.control-height-md;
+    border-radius: Theme.radius-md;
+    border-width: input.has-focus ? Theme.focus-width : Theme.border-width;
+    border-color: input.has-focus ? Theme.focus-ring : Theme.border-default;
+    background: touch.has-hover ? Theme.bg-elevated : Theme.bg-surface;
+    touch := TouchArea { width: 100%; height: 100%; }
+    HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        Rectangle {
+            horizontal-stretch: 1;
+            input := TextInput {
+                width: 100%; height: 100%;
+                text <=> root.text;
+                color: Theme.text-primary;
+                font-family: Theme.font;
+                font-size: Theme.text-3;
+                vertical-alignment: center;
+                accepted => { root.accepted(); }
+            }
+            if root.text == "": Text {
+                x: 0; y: 0; width: 100%; height: 100%;
+                text: root.placeholder;
+                color: Theme.text-muted;
+                font-family: Theme.font;
+                font-size: Theme.text-3;
+                vertical-alignment: center;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
         }
     }
 }

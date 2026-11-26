@@ -59,7 +59,7 @@ component FieldRow inherits Rectangle {
             width: parent.width - Theme.space-4;
             height: 100%;
             text: root.placeholder;
-            color: Theme.text-secondary;
+            color: Theme.text-muted;
             font-family: Theme.font;
             font-size: Theme.text-3;
             vertical-alignment: center;
@@ -127,8 +127,10 @@ component DeviceList inherits Rectangle {
 }
 
 export component OpenMediaWindow inherits Window {
-    width: 720px;
-    height: 560px;
+    min-width: 720px;
+    min-height: 560px;
+    preferred-width: 720px;
+    preferred-height: 560px;
     title: Strings.s_open_title;
     icon: @image-url("../../../assets/branding/vfm-256.png");
     background: Theme.bg-base;

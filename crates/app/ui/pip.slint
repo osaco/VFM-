@@ -5,8 +5,10 @@ import { Theme } from "theme.slint";
 import { Strings } from "strings.slint";
 
 export component PipWindow inherits Window {
-    width: 360px;
-    height: 220px;
+    min-width: 360px;
+    min-height: 220px;
+    preferred-width: 360px;
+    preferred-height: 220px;
     no-frame: true;
     title: Strings.s_action_pip;
     icon: @image-url("../../../assets/branding/vfm-256.png");

@@ -24,8 +24,10 @@ export struct ProfileRow {
 }
 
 export component CustomizeWindow inherits Window {
-    width: 820px;
-    height: 640px;
+    min-width: 820px;
+    min-height: 640px;
+    preferred-width: 820px;
+    preferred-height: 720px;
     title: Strings.s_customize_title;
     icon: @image-url("../../../assets/branding/vfm-256.png");
     background: Theme.bg-base;

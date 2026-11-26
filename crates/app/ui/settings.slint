@@ -407,8 +407,10 @@ component SettingRowView inherits Rectangle {
 }
 
 export component SettingsWindow inherits Window {
-    width: 980px;
-    height: 700px;
+    min-width: 980px;
+    min-height: 700px;
+    preferred-width: 980px;
+    preferred-height: 700px;
     title: Strings.s_settings_title;
     icon: @image-url("../../../assets/branding/vfm-256.png");
     background: Theme.bg-base;

@@ -157,6 +157,14 @@ impl LayoutUi {
             .collect();
         if labels.is_empty() {
             i18n::translate(language, "customize.empty").to_string()
+        } else if labels.len() > 2 {
+            // Three or more names never fit the preview chip; a count is honest and stays
+            // readable instead of showing "Audio · Subtit…".
+            format!(
+                "{} {}",
+                labels.len(),
+                i18n::translate(language, "customize.controls")
+            )
         } else {
             labels.join(" · ")
         }

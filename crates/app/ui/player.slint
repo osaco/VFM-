@@ -8,6 +8,7 @@ import { Theme } from "theme.slint";
 import { Strings } from "strings.slint";
 import {
     VfmButton, VfmIconButton, VfmSeekBar, VfmVolumeCone, VfmContextMenu, VfmTooltip,
+    VfmTextField,
 } from "components.slint";
 import { QueuePanel, QueueRow } from "library.slint";
 import { MetadataRow, PresetRow, RightSidebar, SidebarState, TimelineRow } from "sidebar.slint";
@@ -19,8 +20,13 @@ export struct SubtitleHitRow {
 }
 
 export component PlayerWindow inherits Window {
-    width: 1280px;
-    height: 720px;
+    min-width: 640px;
+    min-height: 360px;
+    // preferred-* gives the window its initial size while leaving width/height driven by the
+    // OS. Pinning width/height here made the layout stay 1280x720 when Windows resized the
+    // window for fullscreen/maximise, so the UI painted one corner and left black margins.
+    preferred-width: 1280px;
+    preferred-height: 720px;
     no-frame: true;
     title: Strings.s_app_title;
     icon: @image-url("../../../assets/branding/vfm-256.png");
@@ -217,6 +223,7 @@ export component PlayerWindow inherits Window {
     callback toggle-rtl();
     callback seek-changed(float);
     callback seek-hover(float);
+    callback seek-hover-left();
     callback volume-changed(int);
     callback toggle-fullscreen();
     callback toggle-pip();
@@ -408,19 +415,28 @@ export component PlayerWindow inherits Window {
             // box that matches the *source* aspect and filling it undoes any such stretch, so a
             // 4:3 film stays 4:3 instead of being widened to the window.
             video-box := Rectangle {
-                width: root.video-aspect > 0
-                    ? Math.min(parent.width, parent.height * root.video-aspect)
-                    : parent.width;
-                height: root.video-aspect > 0
-                    ? Math.min(parent.height, parent.width / root.video-aspect)
-                    : parent.height;
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
+                // Fullscreen must own every pixel of the screen: centring a source-shaped box
+                // inside the window left wide dark borders on non-16:9 media. Cover crops the
+                // edges instead of letterboxing once the user asked to fill the screen.
+                width: root.is-fullscreen
+                    ? parent.width
+                    : (root.video-aspect > 0
+                        ? Math.min(parent.width, parent.height * root.video-aspect)
+                        : parent.width);
+                height: root.is-fullscreen
+                    ? parent.height
+                    : (root.video-aspect > 0
+                        ? Math.min(parent.height, parent.width / root.video-aspect)
+                        : parent.height);
+                x: root.is-fullscreen ? 0 : (parent.width - self.width) / 2;
+                y: root.is-fullscreen ? 0 : (parent.height - self.height) / 2;
                 background: transparent;
                 Image {
                     width: 100%; height: 100%;
                     source: root.video-frame;
-                    image-fit: root.video-aspect > 0 ? ImageFit.fill : ImageFit.contain;
+                    image-fit: root.is-fullscreen
+                        ? ImageFit.cover
+                        : (root.video-aspect > 0 ? ImageFit.fill : ImageFit.contain);
                 }
             }
         }
@@ -772,6 +788,7 @@ export component PlayerWindow inherits Window {
                 waveform-visible: root.waveform-visible;
                 seek-changed(p) => { root.seek-changed(p); }
                 hovered(p) => { root.seek-hover(p); }
+                hover-left => { root.seek-hover-left(); }
             }
 
             Text {
@@ -1133,49 +1150,19 @@ export component PlayerWindow inherits Window {
                         vertical-alignment: center;
                         horizontal-alignment: Theme.rtl ? right : left;
                     }
-                    if root.subs-key-needed: Rectangle {
-                        height: Theme.control-height-md;
-                        border-radius: Theme.radius-md;
-                        border-width: Theme.border-width;
-                        border-color: Theme.border-default;
-                        background: Theme.bg-surface;
-                        HorizontalLayout {
-                            padding-left: Theme.space-3;
-                            padding-right: Theme.space-3;
-                            spacing: Theme.space-2;
-                            TextInput {
-                                width: 100%; height: 100%;
-                                text <=> root.subs-key;
-                                color: Theme.text-primary;
-                                font-family: Theme.font;
-                                font-size: Theme.text-3;
-                                vertical-alignment: center;
-                                accepted => { root.subs-action("save-key", -1); }
-                            }
-                        }
+                    if root.subs-key-needed: VfmTextField {
+                        horizontal-stretch: 1;
+                        text <=> root.subs-key;
+                        placeholder: Strings.s_opensubtitles_api_key;
+                        accepted => { root.subs-action("save-key", -1); }
                     }
                     HorizontalLayout {
                         spacing: Theme.space-2;
-                        Rectangle {
+                        VfmTextField {
                             horizontal-stretch: 1;
-                            height: Theme.control-height-md;
-                            border-radius: Theme.radius-md;
-                            border-width: Theme.border-width;
-                            border-color: Theme.border-default;
-                            background: Theme.bg-surface;
-                            HorizontalLayout {
-                                padding-left: Theme.space-3;
-                                padding-right: Theme.space-3;
-                                TextInput {
-                                    width: 100%; height: 100%;
-                                    text <=> root.subs-query;
-                                    color: Theme.text-primary;
-                                    font-family: Theme.font;
-                                    font-size: Theme.text-3;
-                                    vertical-alignment: center;
-                                    accepted => { root.subs-action("search", -1); }
-                                }
-                            }
+                            text <=> root.subs-query;
+                            placeholder: Strings.s_opensubtitles_search;
+                            accepted => { root.subs-action("search", -1); }
                         }
                         VfmButton {
                             width: 92px;

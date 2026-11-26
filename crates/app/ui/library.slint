@@ -170,8 +170,11 @@ export component QueuePanel inherits Rectangle {
 // LibraryWindow — full-screen library with mini player.
 // ---------------------------------------------------------------------------
 export component LibraryWindow inherits Window {
-    width: 1280px;
-    height: 720px;
+    min-width: 800px;
+    min-height: 450px;
+    preferred-width: 1280px;
+    preferred-height: 720px;
+    no-frame: true;
     title: Strings.s_library_title;
     icon: @image-url("../../../assets/branding/vfm-256.png");
     background: Theme.bg-base;
@@ -224,6 +227,8 @@ export component LibraryWindow inherits Window {
     callback seek-changed(float);
     callback open-player();
     callback close-library();
+    callback minimize();
+    callback toggle-maximize();
     callback pin-row(int);
     callback toggle-watched(int);
     // Dropping a file or folder anywhere on the library imports and plays it, so the default
@@ -249,9 +254,74 @@ export component LibraryWindow inherits Window {
         }
     }
 
+    // ---- custom title bar (matches the player; no native white border at the bottom) ----
+    Rectangle {
+        x: 0; y: 0; width: 100%; height: Theme.player-topbar-height;
+        background: Theme.bg-elevated;
+        z: 5;
+        WindowMoveArea {
+            x: 0; y: 0;
+            width: parent.width - 3 * 36px;
+            height: 100%;
+            TouchArea {
+                width: 100%; height: 100%;
+                double-clicked => { root.toggle-maximize(); }
+            }
+        }
+        Rectangle {
+            x: Theme.space-4; y: (parent.height - 22px) / 2;
+            width: 22px; height: 22px;
+            border-radius: Theme.radius-sm;
+            background: Theme.accent;
+            Text {
+                text: Strings.s_app_short;
+                color: Theme.text-on-accent;
+                font-family: Theme.font;
+                font-size: 9px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            x: 56px; width: parent.width - 160px; height: 100%;
+            text: Strings.s_library_title;
+            color: Theme.text-primary;
+            font-family: Theme.font;
+            font-size: Theme.text-3;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        VfmIconButton {
+            x: parent.width - 108px; y: 0;
+            size: 36px; glyph-size: Theme.icon-size-sm; square: true;
+            icon: @image-url("../../../assets/icons/control/minimize.svg");
+            tooltip-text: Strings.s_action_minimize;
+            clicked => { root.minimize(); }
+        }
+        VfmIconButton {
+            x: parent.width - 72px; y: 0;
+            size: 36px; glyph-size: Theme.icon-size-sm; square: true;
+            icon: root.maximized
+                ? @image-url("../../../assets/icons/control/restore.svg")
+                : @image-url("../../../assets/icons/control/maximize.svg");
+            tooltip-text: root.maximized ? Strings.s_action_restore : Strings.s_action_maximize;
+            clicked => { root.toggle-maximize(); }
+        }
+        VfmIconButton {
+            x: parent.width - 36px; y: 0;
+            size: 36px; glyph-size: Theme.icon-size-sm; square: true;
+            icon: @image-url("../../../assets/icons/control/close.svg");
+            tooltip-text: Strings.s_action_close;
+            clicked => { root.close-library(); }
+        }
+    }
+
     // ---- left sidebar ----
     Rectangle {
-        x: 0; y: 0; width: Theme.menu-width; height: parent.height - Theme.control-height-lg;
+        x: 0; y: Theme.player-topbar-height;
+        width: Theme.menu-width;
+        height: parent.height - Theme.player-topbar-height - Theme.control-height-lg;
         background: Theme.bg-surface;
 
         // right divider
@@ -301,9 +371,9 @@ export component LibraryWindow inherits Window {
 
     // ---- main content ----
     Rectangle {
-        x: Theme.menu-width; y: 0;
+        x: Theme.menu-width; y: Theme.player-topbar-height;
         width: parent.width - Theme.menu-width;
-        height: parent.height - Theme.control-height-lg;
+        height: parent.height - Theme.player-topbar-height - Theme.control-height-lg;
         background: Theme.bg-base;
 
         VerticalLayout {

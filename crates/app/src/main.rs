@@ -86,6 +86,9 @@ struct Args {
     /// Open the full-screen library view at startup instead of the player.
     #[arg(long)]
     library: bool,
+    /// Start the player in fullscreen (also useful for screenshot checks).
+    #[arg(long)]
+    fullscreen: bool,
     /// External subtitle file(s) to load with the first media item.
     #[arg(long = "subtitle")]
     subtitles: Vec<String>,
@@ -427,9 +430,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Library-first startup has no initial file: create an empty player and attach the
     // video callback pipeline so the first item opened from the library renders correctly.
     let initial: Option<PathBuf> = args.media.first().map(|p| absolutize(Path::new(p)));
-    let seed = initial
-        .clone()
-        .unwrap_or_else(|| PathBuf::from("(library)"));
+    // No media means no title. A placeholder path used to leak "(library)" into the title bar.
+    let seed = initial.clone().unwrap_or_default();
     // Size the callback buffer to the file's real resolution. The 1920x1080 default only
     // applies to a library-first start, where opening a file re-arms the pipeline anyway.
     let mut startup_size = (args.width, args.height);
@@ -511,6 +513,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let ui_language = Arc::new(Mutex::new(startup_language));
 
     let pip = PipWindow::new()?;
+    pip.window().hide().ok();
     strings_ui::apply_pip(&pip, startup_language);
     pip.set_filename(filename_label(&seed).into());
     pip.global::<Theme>().set_mode(startup_mode);
@@ -639,6 +642,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.set_sidebar_state(state);
     }
     if args.subs_search {
+        // Start the search with the file's own name instead of an empty box.
+        if ui.get_subs_query().is_empty() {
+            let query = seed
+                .file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            ui.set_subs_query(query.into());
+        }
         ui.set_subs_dialog_show(true);
     }
     {
@@ -662,6 +673,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ---- Phase 4: library window and controller ----
     let lib = LibraryWindow::new()?;
+    // Slint shows a Window as soon as the component exists; the library must stay hidden
+    // until the shell decides which surface to present (library-first, or open-with media).
+    lib.window().hide().ok();
     strings_ui::apply_library(&lib, startup_language);
     lib.global::<Theme>().set_mode(startup_mode);
     lib.global::<Theme>()
@@ -1062,6 +1076,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 l.window().hide().ok();
             }
         });
+        let lib_w2 = lib.as_weak();
+        lib.on_minimize(move || {
+            if let Some(l) = lib_w2.upgrade() {
+                l.window().set_minimized(true);
+            }
+        });
+        let lib_w2 = lib.as_weak();
+        lib.on_toggle_maximize(move || {
+            if let Some(l) = lib_w2.upgrade() {
+                let window = l.window();
+                let next = !window.is_maximized();
+                window.set_maximized(next);
+            }
+        });
     }
     // Player -> library (Ctrl+L or context menu).
     {
@@ -1079,11 +1107,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
-        let geometry = windows::sanitize_window(settings.get().last_window.as_ref());
-        let window = ui.window();
-        window.set_size(slint::PhysicalSize::new(geometry.width, geometry.height));
-        window.set_position(slint::PhysicalPosition::new(geometry.x, geometry.y));
-        window.set_maximized(geometry.maximized);
+        // With no saved geometry the window keeps the preferred logical size (which Slint
+        // scales for the current DPI). Only a real saved rect is applied as physical pixels.
+        if let Some(saved) = settings.get().last_window.as_ref() {
+            let geometry = windows::sanitize_window(Some(saved));
+            let window = ui.window();
+            window.set_size(slint::PhysicalSize::new(geometry.width, geometry.height));
+            window.set_position(slint::PhysicalPosition::new(geometry.x, geometry.y));
+            window.set_maximized(geometry.maximized);
+        } else {
+            // The preferred 1280x720 size is already logical, so Slint opens it at the
+            // monitor's scale; only place it at a predictable spot.
+            ui.window()
+                .set_position(slint::PhysicalPosition::new(80, 80));
+        }
     }
     ui.set_filename(filename_label(&seed).into());
     ui.set_resolution(
@@ -1238,6 +1275,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         grabber.request(media, bucket, ui_weak.clone());
                     }
                 }
+            }
+        });
+    }
+    {
+        // Leaving the seek bar removes the tooltip and the preview thumbnail. Without this the
+        // preview stayed frozen over the picture long after the pointer had moved away.
+        let ui_weak = ui.as_weak();
+        ui.on_seek_hover_left(move || {
+            if let Some(u) = ui_weak.upgrade() {
+                u.set_seek_thumbnail_show(false);
+                u.set_seek_tooltip("".into());
             }
         });
     }
@@ -1996,8 +2044,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             // The empty state's Search button opens the real OpenSubtitles dialog.
             let ui_w = ui.as_weak();
+            let media_path = Arc::clone(&current_path);
             ui.on_search_subtitles(move || {
                 if let Some(u) = ui_w.upgrade() {
+                    let query = media_path
+                        .lock()
+                        .unwrap()
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    if !query.is_empty() {
+                        u.set_subs_query(query.into());
+                    }
                     u.set_subs_dialog_show(true);
                 }
             });
@@ -2834,7 +2892,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ---- Phase 8: settings window, hotkeys, onboarding ----
     let settings_win = SettingsWindow::new()?;
+    settings_win.window().hide().ok();
     let onboarding_win = OnboardingWindow::new()?;
+    onboarding_win.window().hide().ok();
     let settings_ui = Rc::new(settings_ui::SettingsUi::new());
     settings_ui.attach(&settings_win);
     let hotkey_config = Rc::new(RefCell::new(hotkeys_ui::load(&data_dir)));
@@ -3617,6 +3677,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &settings, &layout_db,
     )));
     let customize_win = CustomizeWindow::new()?;
+    customize_win.window().hide().ok();
     {
         let language = i18n::ui_language();
         customize_win
@@ -3827,6 +3888,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ---- Phase 9: open-media dialog, conversion and streaming ----
     let open_win = OpenMediaWindow::new()?;
+    open_win.window().hide().ok();
     *open_win_slot.borrow_mut() = Some(open_win.as_weak());
     let open_state = Rc::new(RefCell::new(open_dialog::OpenDialogState::new()));
     {
@@ -4345,34 +4407,123 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         onboarding_win.show().ok();
     }
 
-    if args.library {
-        // Library-first: hide the player chrome, show the library window.
-        ui.window().hide().ok();
-        lib.window().show().ok();
-    } else if args.media.is_empty() {
-        // Settings/onboarding-only launch: nothing to play, so leave the player idle and
-        // keep it out of the way.
-        ui.window().hide().ok();
-    } else {
-        player.play()?;
-        let generation = OPEN_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
-        if let Some(path) = initial.clone() {
-            align_video_to_source(Arc::clone(&instance), Arc::clone(&player), path, generation);
+    // Decide which surface this launch is for. A bare launch already set `args.library`,
+    // so the remaining cases are explicit windows. Previously every no-media launch also
+    // showed the library, which stacked it behind Settings/Customize/Open.
+    let auxiliary =
+        args.settings || args.hotkeys || args.customize || args.open.is_some() || args.onboarding;
+    let show_player = !args.library
+        && (initial.is_some()
+            || args.subs_search
+            || args.sidebar.is_some()
+            || args.fullscreen
+            || !auxiliary);
+
+    if show_player {
+        ui.window().show().ok();
+        if args.fullscreen {
+            ui.window().set_fullscreen(true);
+            ui.set_is_fullscreen(true);
         }
+        if initial.is_some() {
+            player.play()?;
+            let generation = OPEN_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+            if let Some(path) = initial.clone() {
+                align_video_to_source(Arc::clone(&instance), Arc::clone(&player), path, generation);
+            }
+        }
+    } else {
+        ui.window().hide().ok();
     }
-    ui.run()?;
+    if args.library {
+        lib.window().show().ok();
+    }
+    // Slint's frameless player can report a scene one title-bar shorter than the real client
+    // on first show, which clipped the bottom control strip on launch. A one-pixel resize
+    // after the loop starts makes the backend recompute the scene; the second timer restores
+    // the exact size. Both steps are invisible and only run once.
+    {
+        let ui_nudge = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(150), move || {
+            let Some(u) = ui_nudge.upgrade() else { return };
+            let window = u.window();
+            let size = window.size();
+            window.set_size(slint::PhysicalSize::new(
+                size.width.saturating_add(1),
+                size.height,
+            ));
+            let ui_back = u.as_weak();
+            slint::Timer::single_shot(Duration::from_millis(120), move || {
+                let Some(u) = ui_back.upgrade() else { return };
+                let window = u.window();
+                let size = window.size();
+                window.set_size(slint::PhysicalSize::new(
+                    size.width.saturating_sub(1),
+                    size.height,
+                ));
+            });
+        });
+    }
+    // `ComponentHandle::run()` always shows the player, which stacked it behind Settings,
+    // Customize, Open media and the library. The event loop starts from the surface the
+    // command line actually asked for; the watchdog exits once every window is hidden.
+    let live_windows: Vec<Box<dyn Fn() -> bool>> = vec![
+        {
+            let w = ui.as_weak();
+            Box::new(move || w.upgrade().is_some_and(|w| w.window().is_visible()))
+        },
+        {
+            let w = lib.as_weak();
+            Box::new(move || w.upgrade().is_some_and(|w| w.window().is_visible()))
+        },
+        {
+            let w = pip.as_weak();
+            Box::new(move || w.upgrade().is_some_and(|w| w.window().is_visible()))
+        },
+        {
+            let w = settings_win.as_weak();
+            Box::new(move || w.upgrade().is_some_and(|w| w.window().is_visible()))
+        },
+        {
+            let w = onboarding_win.as_weak();
+            Box::new(move || w.upgrade().is_some_and(|w| w.window().is_visible()))
+        },
+        {
+            let w = customize_win.as_weak();
+            Box::new(move || w.upgrade().is_some_and(|w| w.window().is_visible()))
+        },
+        {
+            let w = open_win.as_weak();
+            Box::new(move || w.upgrade().is_some_and(|w| w.window().is_visible()))
+        },
+    ];
+    let idle_watchdog = slint::Timer::default();
+    idle_watchdog.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(500),
+        move || {
+            if !live_windows.iter().any(|check| check()) {
+                let _ = slint::quit_event_loop();
+            }
+        },
+    );
+    slint::run_event_loop()?;
     {
         let window = ui.window();
-        let position = window.position();
-        let size = window.size();
-        let state = vfm_core::WindowState {
-            x: position.x,
-            y: position.y,
-            width: size.width,
-            height: size.height,
-            maximized: window.is_maximized(),
-        };
-        settings.update(|s| s.last_window = Some(state))?;
+        // Fullscreen geometry is the monitor, not the window the user will want next time.
+        // Saving it made the next launch open a monitor-sized windowed player.
+        if !window.is_fullscreen() {
+            let position = window.position();
+            let size = window.size();
+            let state = vfm_core::WindowState {
+                x: position.x,
+                y: position.y,
+                width: size.width,
+                height: size.height,
+                maximized: window.is_maximized(),
+            };
+            settings.update(|s| s.last_window = Some(state))?;
+        }
     }
     if settings.get().remember_position {
         let pos = player.time_ms();
@@ -4456,7 +4607,9 @@ fn run_gallery(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    ui.run()?;
+    // `ComponentHandle::run()` would show the player even when the user asked for the library
+    // or only Settings. The event loop must start from whatever window is actually visible.
+    slint::run_event_loop()?;
     Ok(())
 }
 

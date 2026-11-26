@@ -309,14 +309,17 @@ pub fn push(win: &OpenMediaWindow, state: &OpenDialogState, language: Language) 
     win.set_cancel_label(i18n::translate(language, "open.cancel").into());
     win.set_action_label(i18n::translate(language, state.action_key()).into());
     win.set_recent_empty(i18n::translate(language, "open.recent.empty").into());
-    // A short sample path reads better in the field than the full hint, which is shown
-    // underneath the field anyway.
+    // The field starts empty, so the hint must describe the action instead of showing a
+    // sample path that looks like typed content.
     win.set_path_hint(
-        if state.mode == MODE_FOLDER {
-            "D:/media"
-        } else {
-            "C:/media/movie.mkv"
-        }
+        i18n::translate(
+            language,
+            if state.mode == MODE_FOLDER {
+                "open.folder.placeholder"
+            } else {
+                "open.file.placeholder"
+            },
+        )
         .into(),
     );
     if state.mode == MODE_STREAM {

@@ -5,8 +5,10 @@ import { Strings } from "strings.slint";
 import { VfmButton } from "components.slint";
 
 export component OnboardingWindow inherits Window {
-    width: 640px;
-    height: 660px;
+    min-width: 640px;
+    min-height: 660px;
+    preferred-width: 640px;
+    preferred-height: 660px;
     title: Strings.s_onboarding_title;
     icon: @image-url("../../../assets/branding/vfm-256.png");
     background: Theme.bg-base;

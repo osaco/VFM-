@@ -52,8 +52,10 @@ component IconTile inherits Rectangle {
 }
 
 export component GalleryWindow inherits Window {
-    width: 1440px;
-    height: 900px;
+    min-width: 1280px;
+    min-height: 800px;
+    preferred-width: 1440px;
+    preferred-height: 900px;
     title: Strings.s_gallery_title;
     icon: @image-url("../../../assets/branding/vfm-256.png");
     background: Theme.bg-base;
@@ -135,7 +137,9 @@ export component GalleryWindow inherits Window {
 
         // ---------- body ----------
         HorizontalLayout {
-            height: root.height - Theme.space-7;
+            // Inside the window-level VerticalLayout this must stretch, not read root.height:
+            // reading it here formed a HorizontalLayout.height -> root -> HorizontalLayout loop.
+            vertical-stretch: 1;
             padding: Theme.space-4;
             spacing: Theme.space-5;
 
