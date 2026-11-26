@@ -487,13 +487,16 @@ mod tests {
 
     #[test]
     fn a_new_preset_scopes_to_the_folder_of_the_open_media() {
-        let media = std::path::PathBuf::from("D:/vfm-data/Show/Ep01.mkv");
+        // scope_for_media only scopes files that exist, so create a real one.
+        let dir = std::env::temp_dir().join("vfm-preset-scope-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let media = dir.join("Ep01.mkv");
+        std::fs::write(&media, b"").unwrap();
         match scope_for_media(&media) {
-            vfm_core::PresetScope::Folder(folder) => {
-                assert_eq!(folder, std::path::PathBuf::from("D:/vfm-data/Show"));
-            }
+            vfm_core::PresetScope::Folder(folder) => assert_eq!(folder, dir),
             other => panic!("expected a folder scope, got {other:?}"),
         }
+        let _ = std::fs::remove_file(&media);
         // A path that does not exist cannot be scoped to a folder.
         assert!(matches!(
             scope_for_media(std::path::Path::new("D:/nowhere/Ep01.mkv")),
