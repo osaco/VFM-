@@ -16,6 +16,16 @@
 /testdata/exe-only/
 *.log
 
+# Scratch: one-off capture/audit helpers and their output. Tools worth keeping live in
+# tools/ under a descriptive name (audit_screens.py, probe_shots.py); the leading
+# underscore marks throwaway experiments, as does the dash-prefixed capture output.
+/tools/_*/
+/tools/_*.py
+/tools/__pycache__/
+/docs/compare/_*
+/testdata/_*
+/testdata/audit-*/
+
 # Editor / OS noise
 .DS_Store
 Thumbs.db
