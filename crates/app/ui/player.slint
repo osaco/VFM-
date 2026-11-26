@@ -49,6 +49,8 @@ export component PlayerWindow inherits Window {
     // Background folder scan progress, shown as a small panel with a real cancel button.
     in-out property <bool> drop-scan-active: false;
     in-out property <int> drop-scan-count: 0;
+    // Shown after a subtitle search found nothing: a quiet hint with a real Search action.
+    in-out property <bool> subtitle-empty: false;
     in-out property <bool> chrome-visible: true;
     in-out property <bool> chrome-hidden: false;
     in-out property <bool> context-menu-show: false;
@@ -269,6 +271,7 @@ export component PlayerWindow inherits Window {
     callback drop-hovered(data-transfer);
     callback files-dropped(data-transfer);
     callback cancel-drop-scan();
+    callback search-subtitles();
 
     function reveal-chrome() {
         root.chrome-visible = true;
@@ -1262,6 +1265,36 @@ export component PlayerWindow inherits Window {
                     Text { text: root.osd-key; color: Theme.text-on-accent; font-family: Theme.font; font-size: Theme.text-1; horizontal-alignment: center; vertical-alignment: center; }
                 }
                 Text { text: root.osd-action; color: Theme.text-primary; font-family: Theme.font; font-size: Theme.text-3; vertical-alignment: center; }
+            }
+        }
+
+        // ---------- subtitle empty state ----------
+        if root.subtitle-empty: Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: parent.height / 2 - Theme.space-7;
+            width: Theme.tooltip-width + Theme.space-7;
+            height: Theme.control-height-lg;
+            z: 28;
+            border-radius: Theme.radius-lg;
+            background: Theme.bg-overlay;
+            border-width: Theme.border-width;
+            border-color: Theme.border-default;
+            HorizontalLayout {
+                padding-left: Theme.space-3;
+                padding-right: Theme.space-3;
+                spacing: Theme.space-3;
+                Text {
+                    text: Strings.s_subtitle_none;
+                    color: Theme.text-secondary;
+                    font-family: Theme.font;
+                    font-size: Theme.text-2;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                VfmButton {
+                    text: Strings.s_action_search;
+                    clicked => { root.search-subtitles(); }
+                }
             }
         }
 

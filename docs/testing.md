@@ -30,7 +30,7 @@ cargo test --workspace
 cargo build --release -p vfm-app
 ```
 
-Expected counts after the smart-drop increment: **88 app + 178 core + 7 platform + 10 wrapper + 0 doc-test failures** (283 total). The new core tests exercise drop classification, natural episode ordering and playlist parsing; the new app tests exercise the cancellable background folder scan. Cargo may print non-fatal `error deleting lock file for incremental compilation ... Access is denied` warnings on this host; the commands still exit 0.
+Expected counts after the smart-subtitle increment: **89 app + 187 core + 7 platform + 10 wrapper + 0 doc-test failures** (293 total). New core tests cover drop classification, natural episode ordering, playlist parsing, language ranking, CP1256 decoding and sync memory; new app tests cover the cancellable folder scan and language-ranked discovery. Cargo may print non-fatal `error deleting lock file for incremental compilation ... Access is denied` warnings on this host; the commands still exit 0.
 
 ## 3. Headless engine acceptance (two files, resume, persistence)
 
@@ -237,6 +237,24 @@ Manual / Windows checks (real Explorer drag — no synthetic drop harness exists
 | 9 | Folder | Drop a TV-show folder over the player | Scan panel shows a live file count with a working Cancel; when done, the first episode plays in natural order | Manual |
 | 10 | Elevated process | Right-click `VFM.exe` → Run as administrator, drag from a normal Explorer | Drop is accepted. Startup prints no UIPI warning | Manual — needs admin on this host |
 | 11 | HiDPI | Repeat checks 1–3 at 125 %, 150 %, 200 % system scaling | Overlay covers the whole window and text stays centred (window-relative layout) | Manual |
+
+## 4i. Smart subtitles
+
+Automated coverage: `crates/core/src/subtitles.rs` (language detection/ranking, CP1256 decode,
+override, delay formatting), `crates/core/src/subtitle_sync.rs` (per-file + per-show memory and
+JSON round-trip), `crates/core/src/hotkeys.rs` (G/H bindings and no conflicts), and
+`crates/app/src/subtitles_ui.rs` (Arabic-beats-English discovery).
+
+| # | Check | How | Expected | Status |
+|---|---|---|---|---|
+| 1 | Arabic sidecar wins | Put `Ep.mkv`, `Ep.ar.srt`, `Ep.en.srt` in one folder and open the video | OSD reads `Subtitle loaded: Ep.ar.srt`; Arabic cues render | Unit-tested ranking + Manual |
+| 2 | Preferred order editable | Settings → Subtitles → Subtitle language order = `en,ar`, reopen | `Ep.en.srt` is chosen instead | Manual |
+| 3 | Windows-1256 file | Save an Arabic `.srt` in Windows-1256 (no BOM) and drop it | Arabic renders without replacement characters | Unit-tested with real bytes + Manual |
+| 4 | Manual override | Settings → Subtitles → Encoding = Windows-1256, reload a mis-detected file | Text becomes readable | Manual |
+| 5 | G / H sync | Press G then H while subtitles are on | OSD shows `-0.1 s` then `0.0 s`; cues move live without a restart | Unit-tested rules + Manual |
+| 6 | Remember per show | Set G/H on `S01E01`, close, open `S01E02` in the same folder | OSD restores the saved sync; `subtitle-sync.json` exists in the data dir | Unit-tested memory + Manual |
+| 7 | Empty state | Play a video with no sidecar, choose Load subtitles | Quiet hint with a Search button; clicking it opens the OpenSubtitles dialog | Manual |
+| 8 | Shortcuts dialog | Open F1, confirm G/H and Shuffle = K | No conflict warning; defaults can still be remapped | Unit-tested + Manual |
 
 ## 5. Thread-safety invariants to preserve
 

@@ -44,23 +44,22 @@ impl SubtitleController {
     }
 }
 
-/// Find external subtitle files next to a media file. Returns matches sorted by name;
-/// `subtitle_matches_video` decides whether the stem matches.
-pub fn discover_subtitles(media: &Path) -> Vec<PathBuf> {
+/// Find and rank sidecar subtitles. The user's language order (default Arabic then English)
+/// decides which matching file wins, so `Episode.ar.srt` beats `Episode.en.srt` regardless of
+/// alphabetical order. Files without a readable language come last.
+pub fn discover_subtitles_preferred(media: &Path, preferred: &[String]) -> Vec<PathBuf> {
     let Some(parent) = media.parent() else {
         return Vec::new();
     };
     let Ok(read) = std::fs::read_dir(parent) else {
         return Vec::new();
     };
-    let mut found: Vec<PathBuf> = read
+    let found: Vec<PathBuf> = read
         .filter_map(Result::ok)
         .map(|e| e.path())
         .filter(|p| SubtitleFormat::from_path(p).is_some())
-        .filter(|p| vfm_core::subtitle_matches_video(media, p))
         .collect();
-    found.sort();
-    found
+    vfm_core::rank_subtitles(media, found, preferred)
 }
 
 /// A popover-ready track list: display names, the row index of the active track, and the
@@ -167,8 +166,22 @@ mod tests {
         std::fs::write(dir.join("Ep.srt"), b"x").unwrap();
         std::fs::write(dir.join("Ep.ar.vtt"), b"x").unwrap();
         std::fs::write(dir.join("Other.srt"), b"x").unwrap();
-        let found = discover_subtitles(&media);
+        let found = discover_subtitles_preferred(&media, &[]);
         assert_eq!(found.len(), 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn discovery_prefers_arabic_over_english() {
+        let dir = std::env::temp_dir().join(format!("vfm-sub-rank-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let media = dir.join("Ep.mkv");
+        std::fs::write(&media, b"x").unwrap();
+        std::fs::write(dir.join("Ep.en.srt"), b"x").unwrap();
+        std::fs::write(dir.join("Ep.ar.srt"), b"x").unwrap();
+        let found = discover_subtitles_preferred(&media, &["ar".into(), "en".into()]);
+        assert_eq!(found.first().unwrap().file_name().unwrap(), "Ep.ar.srt");
         std::fs::remove_dir_all(&dir).ok();
     }
 

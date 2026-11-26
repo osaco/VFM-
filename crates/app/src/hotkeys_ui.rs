@@ -86,6 +86,8 @@ pub fn label_key(action: Action) -> &'static str {
         Action::RateDown => "hotkey.rate_down",
         Action::RateReset => "hotkey.rate_reset",
         Action::ZoomCycle => "hotkey.zoom_cycle",
+        Action::SubtitleEarlier => "hotkey.subtitle_earlier",
+        Action::SubtitleLater => "hotkey.subtitle_later",
     }
 }
 

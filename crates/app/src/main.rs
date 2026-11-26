@@ -524,6 +524,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let subtitles = Arc::new(Mutex::new(subtitles_ui::SubtitleController::new()));
     // A subtitle dropped before any video is kept here and applied when the next file opens.
     let pending_subtitle: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+    // Remembered per-file / per-show subtitle delay, shared with the hotkey handler and ticker.
+    let sync_path = vfm_core::subtitle_sync_file(&data_dir);
+    let sync_memory: Arc<Mutex<vfm_core::SyncMemory>> = Arc::new(Mutex::new(
+        std::fs::read_to_string(&sync_path)
+            .map(|text| vfm_core::SyncMemory::from_json(&text))
+            .unwrap_or_default(),
+    ));
     // Dropped folders are walked off the UI thread so a large show never freezes the window.
     let folder_scan = drop_ui::FolderScan::default();
     let seek_cache = Arc::new(vfm_core::SeekThumbnailCache::new(
@@ -544,13 +551,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         if !loaded_any {
-            // Auto-discover a matching external subtitle next to the first media file.
+            // Auto-discover a matching external subtitle next to the first media file. The
+            // user's language order (Arabic then English by default) picks the winner.
+            let encoding = settings.get().subtitle_encoding.clone();
+            let preferred = vfm_core::language_order(&settings.get().subtitle_language_order);
             if let Some(ref path) = initial {
-                if let Some(found) = subtitles_ui::discover_subtitles(path).first() {
-                    match sc.load(found) {
-                        Ok(n) => println!("VFM auto-loaded {n} cue(s) from {}", found.display()),
+                if let Some(found) = subtitles_ui::discover_subtitles_preferred(path, &preferred)
+                    .first()
+                    .cloned()
+                {
+                    match sc.load_with_encoding(&found, &encoding) {
+                        Ok(n) => {
+                            println!("VFM auto-loaded {n} cue(s) from {}", found.display());
+                            let name = found
+                                .file_name()
+                                .map(|s| s.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| found.display().to_string());
+                            osd_named(&ui.as_weak(), "subtitle.loaded", &name);
+                        }
                         Err(e) => eprintln!("auto subtitle load failed: {e}"),
                     }
+                } else {
+                    osd_message(&ui.as_weak(), "subtitle.none");
                 }
             }
         }
@@ -1927,25 +1949,56 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             });
         }
-        // External subtitle loader: discover matching files or clear. Called from popover.
+        // External subtitle loader: discover matching files or show the friendly empty state.
         {
             let ui_w = ui.as_weak();
             let sc = Arc::clone(&subtitles);
             let current = Arc::clone(&current_path);
+            let store = settings.clone();
             ui.on_load_subtitles(move || {
                 let path = current.lock().unwrap().clone();
-                if path.exists() {
-                    let found = subtitles_ui::discover_subtitles(&path);
-                    if let Some(f) = found.first() {
-                        let mut sc = sc.lock().unwrap();
-                        if let Ok(n) = sc.load(f) {
+                if !path.exists() {
+                    return;
+                }
+                let state = store.get();
+                let preferred = vfm_core::language_order(&state.subtitle_language_order);
+                let encoding = state.subtitle_encoding.clone();
+                drop(state);
+                let found = subtitles_ui::discover_subtitles_preferred(&path, &preferred);
+                if let Some(f) = found.first().cloned() {
+                    let mut sc = sc.lock().unwrap();
+                    match sc.load_with_encoding(&f, &encoding) {
+                        Ok(n) => {
                             sc.session.enabled = true;
                             if let Some(u) = ui_w.upgrade() {
                                 u.set_subtitle_text("".into());
+                                u.set_subtitle_empty(false);
                             }
                             println!("VFM loaded {n} cue(s) from {}", f.display());
+                            drop(sc);
+                            let name = f
+                                .file_name()
+                                .map(|s| s.to_string_lossy().into_owned())
+                                .unwrap_or_else(|| f.display().to_string());
+                            osd_named(&ui_w, "subtitle.loaded", &name);
+                        }
+                        Err(e) => {
+                            drop(sc);
+                            eprintln!("subtitle load failed: {e}");
+                            osd_message(&ui_w, "drop.open-failed");
                         }
                     }
+                } else if let Some(u) = ui_w.upgrade() {
+                    u.set_subtitle_empty(true);
+                }
+            });
+        }
+        {
+            // The empty state's Search button opens the real OpenSubtitles dialog.
+            let ui_w = ui.as_weak();
+            ui.on_search_subtitles(move || {
+                if let Some(u) = ui_w.upgrade() {
+                    u.set_subs_dialog_show(true);
                 }
             });
         }
@@ -2400,6 +2453,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let p = Arc::clone(&player);
         let telemetry = Arc::clone(&telemetry);
         let subs = Arc::clone(&subtitles);
+        let sync_memory = Arc::clone(&sync_memory);
         let bench = args.bench;
         // Phase 7: the ticker is the single place that notices a media change, so every
         // open path (drop, queue, file dialog, startup) refreshes the timeline the same way.
@@ -2471,6 +2525,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if switched || duration_arrived {
                             timeline_for = Some(open_now.clone());
                             timeline_len = length_ms;
+                            // A remembered sync wins over a preset's default delay: it is the
+                            // user's last explicit adjustment for this file or show.
+                            let remembered = sync_memory.lock().unwrap().delay_for(&open_now);
+                            if switched && remembered != 0 {
+                                subs.lock().unwrap().session.delay_ms = remembered;
+                                let label = format!(
+                                    "{}: {}",
+                                    i18n::translate(i18n::ui_language(), "subtitle.delay"),
+                                    vfm_core::format_subtitle_delay(remembered)
+                                );
+                                let weak = ui_weak.clone();
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let Some(u) = weak.upgrade() {
+                                        u.invoke_osd("".into(), label.into());
+                                    }
+                                });
+                            }
                             if open_now.as_os_str().is_empty() {
                                 // Nothing open: drop the previous file's chapters,
                                 // bookmarks, tags and waveform instead of leaving them
@@ -3277,6 +3348,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let p = Arc::clone(&player);
         let store = settings.clone();
         let keys = Rc::clone(&hotkey_config);
+        let subs = Arc::clone(&subtitles);
+        let sync = Arc::clone(&sync_memory);
+        let sync_file = sync_path.clone();
+        let current = Arc::clone(&current_path);
         let ui_w = ui.as_weak();
         let open_slot = Rc::clone(&open_win_slot);
         ui.on_hotkey(move |text, ctrl, shift, alt| {
@@ -3439,6 +3514,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     u.set_sidebar_state(st);
                     p.set_zoom(next);
                     u.invoke_osd(combo.as_str().into(), format!("{next:.1}×").into());
+                    return true;
+                }
+                vfm_core::Action::SubtitleEarlier | vfm_core::Action::SubtitleLater => {
+                    // ±100 ms, applied to the live session without restarting playback, then
+                    // remembered for this file and its show folder.
+                    let delta = if action == vfm_core::Action::SubtitleEarlier {
+                        -100
+                    } else {
+                        100
+                    };
+                    let delay = {
+                        let mut sc = subs.lock().unwrap();
+                        sc.session.delay_ms =
+                            (sc.session.delay_ms + delta).clamp(-600_000, 600_000);
+                        sc.session.delay_ms
+                    };
+                    {
+                        let media = current.lock().unwrap().clone();
+                        sync.lock().unwrap().remember(&media, delay);
+                    }
+                    persist_sync(&sync_file, &sync);
+                    // Show the current value, not just the key name.
+                    u.invoke_osd(
+                        combo.as_str().into(),
+                        vfm_core::format_subtitle_delay(delay).into(),
+                    );
                     return true;
                 }
             }
@@ -4445,6 +4546,14 @@ fn osd_named(ui: &slint::Weak<PlayerWindow>, key: &str, name: &str) {
     }
 }
 
+/// Persist the sync memory after a G/H adjustment. A write failure is logged, not hidden.
+fn persist_sync(path: &Path, memory: &Arc<Mutex<vfm_core::SyncMemory>>) {
+    let json = memory.lock().unwrap().to_json();
+    if let Err(e) = std::fs::write(path, json) {
+        eprintln!("could not save subtitle sync: {e}");
+    }
+}
+
 /// Load an external subtitle dropped by the user and confirm it on screen.
 fn load_dropped_subtitle(
     controller: &Arc<Mutex<subtitles_ui::SubtitleController>>,
@@ -4462,6 +4571,7 @@ fn load_dropped_subtitle(
             sc.session.enabled = true;
             if let Some(u) = ui.upgrade() {
                 u.set_subtitle_text("".into());
+                u.set_subtitle_empty(false);
             }
             println!("VFM loaded {cues} dropped cue(s) from {}", path.display());
             drop(sc);

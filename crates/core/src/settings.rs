@@ -98,6 +98,8 @@ pub struct Settings {
     pub subtitle_position: f64,
     /// Preferred language for OpenSubtitles searches.
     pub subtitle_search_language: String,
+    /// comma-separated order for local sidecar subtitles, e.g. `"ar,en"`.
+    pub subtitle_language_order: String,
 
     // ---- Library -------------------------------------------------------------------
     pub library_folder: String,
@@ -386,6 +388,7 @@ impl Default for Settings {
             subtitle_outline: true,
             subtitle_position: 0.92,
             subtitle_search_language: "en".into(),
+            subtitle_language_order: "ar,en".into(),
             library_folder: String::new(),
             library_scan_on_start: false,
             library_sort: crate::library::SortMode::NameAsc,

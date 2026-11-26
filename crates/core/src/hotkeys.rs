@@ -48,6 +48,10 @@ pub enum Action {
     RateDown,
     RateReset,
     ZoomCycle,
+    /// Shift subtitle cues 100 ms earlier (G).
+    SubtitleEarlier,
+    /// Shift subtitle cues 100 ms later (H).
+    SubtitleLater,
 }
 
 impl Action {
@@ -93,6 +97,8 @@ impl Action {
             Self::RateDown,
             Self::RateReset,
             Self::ZoomCycle,
+            Self::SubtitleEarlier,
+            Self::SubtitleLater,
         ]
     }
 
@@ -138,6 +144,8 @@ impl Action {
             Self::RateDown => "Slower playback",
             Self::RateReset => "Normal playback speed",
             Self::ZoomCycle => "Cycle zoom",
+            Self::SubtitleEarlier => "Subtitle earlier",
+            Self::SubtitleLater => "Subtitle later",
         }
     }
 }
@@ -306,7 +314,10 @@ pub fn default_bindings() -> Vec<Binding> {
         Binding::new(Action::FrameStep, "E"),
         Binding::new(Action::Snapshot, "R"),
         Binding::new(Action::Repeat, "Ctrl+R"),
-        Binding::new(Action::Shuffle, "H"),
+        // G/H are the documented subtitle-sync keys; shuffle moves to K so no key is bound twice.
+        Binding::new(Action::SubtitleEarlier, "G"),
+        Binding::new(Action::SubtitleLater, "H"),
+        Binding::new(Action::Shuffle, "K"),
         Binding::new(Action::HideUi, "Ctrl+\\"),
         Binding::new(Action::Quit, "Ctrl+Q"),
         Binding::new(Action::OpenFile, "Ctrl+O"),
@@ -324,7 +335,7 @@ pub fn default_bindings() -> Vec<Binding> {
 }
 
 /// Bumped when the shipped defaults change, so a stored file is re-stamped.
-pub const KEYS_VERSION: u32 = 3;
+pub const KEYS_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HotkeyConfig {
@@ -456,8 +467,23 @@ mod tests {
     }
 
     #[test]
+    fn subtitle_sync_keys_are_bound_without_conflicts() {
+        let bindings = default_bindings();
+        let key = |action| {
+            bindings
+                .iter()
+                .find(|b| b.action == action)
+                .map(|b| b.key.as_str())
+        };
+        assert_eq!(key(Action::SubtitleEarlier), Some("G"));
+        assert_eq!(key(Action::SubtitleLater), Some("H"));
+        assert_eq!(key(Action::Shuffle), Some("K"));
+        assert!(find_conflicts(&bindings).is_empty());
+    }
+
+    #[test]
     fn every_action_has_a_label() {
-        assert_eq!(Action::all().len(), 40);
+        assert_eq!(Action::all().len(), 42);
         for action in Action::all() {
             assert!(!action.label().is_empty());
         }

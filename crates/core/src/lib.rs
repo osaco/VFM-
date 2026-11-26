@@ -21,6 +21,7 @@ pub mod settings;
 pub mod settings_schema;
 pub mod state;
 pub mod store;
+pub mod subtitle_sync;
 pub mod subtitles;
 pub mod telemetry;
 pub mod time;
@@ -74,10 +75,12 @@ pub use settings_schema::{
 };
 pub use state::{PlaybackState, PlayerSnapshot};
 pub use store::LibraryStore;
+pub use subtitle_sync::{file_for as subtitle_sync_file, SyncMemory};
 pub use subtitles::{
     cue_at, decode_subtitle_bytes, decode_subtitle_bytes_with, decode_windows1256, detect_encoding,
-    normalize_encoding, parse, parse_ass, parse_srt, parse_webvtt, shift_cues,
-    subtitle_matches_video, Cue, SubtitleFormat, SubtitleSession, SubtitleStyle, TimedCue,
+    format_delay as format_subtitle_delay, language_order, normalize_encoding, parse, parse_ass,
+    parse_srt, parse_webvtt, rank_subtitles, shift_cues, subtitle_language, subtitle_matches_video,
+    Cue, SubtitleFormat, SubtitleSession, SubtitleStyle, TimedCue,
 };
 pub use telemetry::{TelemetryAccumulator, TelemetrySnapshot};
 pub use time::{format_timecode, format_timecode_long, parse_timecode};

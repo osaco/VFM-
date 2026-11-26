@@ -217,6 +217,7 @@ pub enum SettingId {
     SubtitleOutline,
     SubtitlePosition,
     SubtitleSearchLanguage,
+    SubtitleLanguageOrder,
     LibraryFolder,
     LibraryScanOnStart,
     LibrarySort,
@@ -349,6 +350,7 @@ impl SettingId {
         Self::SubtitleOutline,
         Self::SubtitlePosition,
         Self::SubtitleSearchLanguage,
+        Self::SubtitleLanguageOrder,
         Self::LibraryFolder,
         Self::LibraryScanOnStart,
         Self::LibrarySort,
@@ -405,6 +407,7 @@ impl SettingId {
             Self::SubtitleOutline => "subtitles.outline",
             Self::SubtitlePosition => "subtitles.position",
             Self::SubtitleSearchLanguage => "subtitles.search-language",
+            Self::SubtitleLanguageOrder => "subtitles.language-order",
             Self::LibraryFolder => "library.folder",
             Self::LibraryScanOnStart => "library.scan-on-start",
             Self::LibrarySort => "library.sort",
@@ -456,7 +459,8 @@ impl SettingId {
             | Self::SubtitleEncoding
             | Self::SubtitleOutline
             | Self::SubtitlePosition
-            | Self::SubtitleSearchLanguage => Category::Subtitles,
+            | Self::SubtitleSearchLanguage
+            | Self::SubtitleLanguageOrder => Category::Subtitles,
             Self::LibraryFolder | Self::LibraryScanOnStart | Self::LibrarySort => Category::Library,
             Self::NetworkTimeoutMs | Self::NetworkCachingMs => Category::Network,
             Self::SkipLoopFilter => Category::Performance,
@@ -566,6 +570,7 @@ impl SettingId {
                 step: 0.02,
             },
             Self::SubtitleSearchLanguage => SettingKind::Choice(SUB_LANGUAGE_CHOICES),
+            Self::SubtitleLanguageOrder => SettingKind::Text { secret: false },
             Self::LibraryFolder | Self::SnapshotFolder | Self::ExtensionsFolder => {
                 SettingKind::Folder
             }
@@ -680,6 +685,8 @@ impl SettingId {
             (Self::SubtitlePosition, _) => "settings.subtitles.position.help",
             (Self::SubtitleSearchLanguage, "label") => "settings.subtitles.search-language.label",
             (Self::SubtitleSearchLanguage, _) => "settings.subtitles.search-language.help",
+            (Self::SubtitleLanguageOrder, "label") => "settings.subtitles.language-order.label",
+            (Self::SubtitleLanguageOrder, _) => "settings.subtitles.language-order.help",
             (Self::LibraryFolder, "label") => "settings.library.folder.label",
             (Self::LibraryFolder, _) => "settings.library.folder.help",
             (Self::LibraryScanOnStart, "label") => "settings.library.scan-on-start.label",
@@ -807,6 +814,7 @@ impl Settings {
                 SUB_LANGUAGE_CHOICES,
                 &self.subtitle_search_language,
             )),
+            SettingId::SubtitleLanguageOrder => V::Text(self.subtitle_language_order.clone()),
             SettingId::LibraryFolder => V::Text(self.library_folder.clone()),
             SettingId::LibraryScanOnStart => V::Bool(self.library_scan_on_start),
             SettingId::LibrarySort => V::Choice(self.library_sort.id()),
@@ -892,6 +900,7 @@ impl Settings {
             SettingId::SubtitleOutline => self.subtitle_outline = value.as_bool(),
             SettingId::SubtitlePosition => self.subtitle_position = value.as_number(),
             SettingId::SubtitleSearchLanguage => self.subtitle_search_language = value.as_text(),
+            SettingId::SubtitleLanguageOrder => self.subtitle_language_order = value.as_text(),
             SettingId::LibraryFolder => self.library_folder = value.as_text(),
             SettingId::LibraryScanOnStart => self.library_scan_on_start = value.as_bool(),
             SettingId::LibrarySort => self.library_sort = SortMode::from_id(value.as_choice()),

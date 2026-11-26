@@ -1,7 +1,7 @@
 //! Subtitle parsing, styling and timing. Pure data model — rendering happens in the UI layer.
 //! Supports SRT and WebVTT fully, plus the common subset of ASS/SSA styling.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Subtitle file formats recognised by extension.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -709,9 +709,107 @@ pub fn subtitle_matches_video(video: &Path, subtitle: &Path) -> bool {
     s == v || s.starts_with(&format!("{v}.")) || s.starts_with(&format!("{v}_"))
 }
 
+/// Language codes read from a subtitle file name, in the order they should be preferred.
+///
+/// Names such as `Episode.ar.srt`, `Episode_english.vtt` and `Episode - عربي.srt` all resolve.
+/// Matching is on whole tokens so `Star_Wars.en.srt` is not mistaken for Arabic.
+pub fn subtitle_language(path: &Path) -> Option<&'static str> {
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let tokens: Vec<&str> = stem
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect();
+    for token in &tokens {
+        if matches!(
+            *token,
+            "ar" | "ara" | "arab" | "arabic" | "عربي" | "العربية"
+        ) {
+            return Some("ar");
+        }
+        if matches!(*token, "en" | "eng" | "english" | "إنجليزي" | "الإنجليزية") {
+            return Some("en");
+        }
+        if matches!(*token, "fr" | "fra" | "fre" | "french") {
+            return Some("fr");
+        }
+        if matches!(*token, "de" | "deu" | "ger" | "german") {
+            return Some("de");
+        }
+        if matches!(*token, "es" | "spa" | "spanish") {
+            return Some("es");
+        }
+        if matches!(*token, "tr" | "tur" | "turkish") {
+            return Some("tr");
+        }
+    }
+    None
+}
+
+/// Parse a comma-separated preference such as `"ar, en"` into canonical codes.
+pub fn language_order(value: &str) -> Vec<String> {
+    value
+        .split([',', ';', ' '])
+        .filter_map(|part| {
+            let code = part.trim().to_ascii_lowercase();
+            if code.is_empty() {
+                return None;
+            }
+            Some(match code.as_str() {
+                "ara" | "arab" | "arabic" | "عربي" => "ar".to_string(),
+                "eng" | "english" => "en".to_string(),
+                other => other.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Rank matching sidecar subtitles by the user's language order, then by path.
+///
+/// Files whose language cannot be read from the name go last: a named Arabic track must win
+/// over an unnamed one even if the unnamed file sorts first alphabetically.
+pub fn rank_subtitles(media: &Path, files: Vec<PathBuf>, preferred: &[String]) -> Vec<PathBuf> {
+    let mut matched: Vec<PathBuf> = files
+        .into_iter()
+        .filter(|path| subtitle_matches_video(media, path))
+        .collect();
+    fn rank(path: &Path, preferred: &[String]) -> usize {
+        match subtitle_language(path) {
+            Some(lang) => preferred
+                .iter()
+                .position(|code| code.eq_ignore_ascii_case(lang))
+                .map(|position| 1 + position)
+                .unwrap_or(1 + preferred.len()),
+            None => 1 + preferred.len() + 1,
+        }
+    }
+    matched.sort_by(|a, b| {
+        rank(a, preferred)
+            .cmp(&rank(b, preferred))
+            .then_with(|| a.cmp(b))
+    });
+    matched
+}
+
+/// Human-readable subtitle sync value for an OSD line, e.g. `+0.5 s`.
+pub fn format_delay(delay_ms: i64) -> String {
+    let seconds = delay_ms as f64 / 1000.0;
+    let sign = if delay_ms > 0 {
+        "+"
+    } else if delay_ms < 0 {
+        "-"
+    } else {
+        ""
+    };
+    format!("{}{:.1} s", sign, seconds.abs())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn detects_formats_by_extension() {
@@ -842,6 +940,22 @@ mod tests {
     }
 
     #[test]
+    fn detects_and_decodes_windows_1256_arabic() {
+        // "مرحبا" in Windows-1256 bytes, as written by Arabic Notepad/WordPad.
+        let cp = [0xE3, 0xD1, 0xCD, 0xC8, 0xC7];
+        assert_eq!(detect_encoding(&cp), "windows-1256");
+        assert_eq!(decode_subtitle_bytes(&cp), "مرحبا");
+        assert_eq!(decode_subtitle_bytes_with(&cp, "cp1256"), "مرحبا");
+        // A manual override wins even when the file would otherwise look like UTF-8.
+        assert_eq!(
+            decode_subtitle_bytes_with(b"plain", "windows-1256"),
+            "plain"
+        );
+        assert_eq!(normalize_encoding("auto"), "auto");
+        assert_eq!(normalize_encoding("UTF_8"), "utf-8");
+    }
+
+    #[test]
     fn style_scales_precise_and_relative() {
         let mut style = SubtitleStyle::default();
         assert_eq!(style.scaled_size(20.0), 20.0);
@@ -894,6 +1008,48 @@ mod tests {
         session.reset_delay();
         session.shift(-99_000);
         assert_eq!(session.cues()[0].start_ms, 0); // clamped
+    }
+
+    #[test]
+    fn detects_language_from_subtitle_name() {
+        assert_eq!(subtitle_language(Path::new("E01.ar.srt")), Some("ar"));
+        assert_eq!(subtitle_language(Path::new("E01_Arabic.vtt")), Some("ar"));
+        assert_eq!(subtitle_language(Path::new("E01.eng.ass")), Some("en"));
+        assert_eq!(subtitle_language(Path::new("E01 - عربي.srt")), Some("ar"));
+        assert_eq!(subtitle_language(Path::new("E01.srt")), None);
+    }
+
+    #[test]
+    fn ranks_arabic_before_english_regardless_of_alphabetical_order() {
+        let media = Path::new("Show/E01.mkv");
+        let files = vec![
+            PathBuf::from("Show/E01.en.srt"),
+            PathBuf::from("Show/E01.srt"),
+            PathBuf::from("Show/E01.ar.srt"),
+            PathBuf::from("Other/E01.fr.srt"),
+        ];
+        let ranked = rank_subtitles(media, files, &language_order("ar,en"));
+        let names = ranked
+            .iter()
+            .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            vec!["E01.ar.srt", "E01.en.srt", "E01.fr.srt", "E01.srt"]
+        );
+    }
+
+    #[test]
+    fn language_order_accepts_aliases_and_whitespace() {
+        assert_eq!(language_order(" ar , eng "), vec!["ar", "en"]);
+        assert!(language_order("").is_empty());
+    }
+
+    #[test]
+    fn delay_osd_shows_signed_seconds() {
+        assert_eq!(format_delay(500), "+0.5 s");
+        assert_eq!(format_delay(-200), "-0.2 s");
+        assert_eq!(format_delay(0), "0.0 s");
     }
 
     #[test]

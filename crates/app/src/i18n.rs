@@ -363,6 +363,8 @@ pub const KEYS: &[&str] = &[
     "settings.subtitles.position.help",
     "settings.subtitles.search-language.label",
     "settings.subtitles.search-language.help",
+    "settings.subtitles.language-order.label",
+    "settings.subtitles.language-order.help",
     "settings.library.folder.label",
     "settings.library.folder.help",
     "settings.library.scan-on-start.label",
@@ -960,6 +962,8 @@ const EN: &[(&str, &str)] = &[
     ("settings.subtitles.position.help", "How far down the screen subtitles sit."),
     ("settings.subtitles.search-language.label", "Search language"),
     ("settings.subtitles.search-language.help", "Preferred language when searching OpenSubtitles."),
+    ("settings.subtitles.language-order.label", "Subtitle language order"),
+    ("settings.subtitles.language-order.help", "Comma-separated order for local subtitle files, e.g. ar, en. Arabic is preferred by default."),
     ("settings.library.folder.label", "Library folder"),
     ("settings.library.folder.help", "Folder scanned for videos and music."),
     ("settings.library.scan-on-start.label", "Scan on start"),
@@ -1682,6 +1686,11 @@ const AR: &[(&str, &str)] = &[
     (
         "settings.subtitles.search-language.help",
         "اللغة المفضلة عند البحث في OpenSubtitles.",
+    ),
+    ("settings.subtitles.language-order.label", "ترتيب لغات الترجمة"),
+    (
+        "settings.subtitles.language-order.help",
+        "ترتيب اللغات المفضل لملفات الترجمة المحلية، مفصولاً بفواصل مثل: ar, en. العربية هي الافتراضية.",
     ),
     ("settings.library.folder.label", "مجلد المكتبة"),
     (

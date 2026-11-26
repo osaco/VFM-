@@ -569,6 +569,12 @@ pub fn apply_app(ui: &AppWindow, language: Language) {
     strings.set_s_settings_subtitles_search_language_help(
         i18n::translate(language, "settings.subtitles.search-language.help").into(),
     );
+    strings.set_s_settings_subtitles_language_order_label(
+        i18n::translate(language, "settings.subtitles.language-order.label").into(),
+    );
+    strings.set_s_settings_subtitles_language_order_help(
+        i18n::translate(language, "settings.subtitles.language-order.help").into(),
+    );
     strings.set_s_settings_library_folder_label(
         i18n::translate(language, "settings.library.folder.label").into(),
     );
@@ -1426,6 +1432,12 @@ pub fn apply_gallery(ui: &GalleryWindow, language: Language) {
     );
     strings.set_s_settings_subtitles_search_language_help(
         i18n::translate(language, "settings.subtitles.search-language.help").into(),
+    );
+    strings.set_s_settings_subtitles_language_order_label(
+        i18n::translate(language, "settings.subtitles.language-order.label").into(),
+    );
+    strings.set_s_settings_subtitles_language_order_help(
+        i18n::translate(language, "settings.subtitles.language-order.help").into(),
     );
     strings.set_s_settings_library_folder_label(
         i18n::translate(language, "settings.library.folder.label").into(),
@@ -2285,6 +2297,12 @@ pub fn apply_player(ui: &PlayerWindow, language: Language) {
     strings.set_s_settings_subtitles_search_language_help(
         i18n::translate(language, "settings.subtitles.search-language.help").into(),
     );
+    strings.set_s_settings_subtitles_language_order_label(
+        i18n::translate(language, "settings.subtitles.language-order.label").into(),
+    );
+    strings.set_s_settings_subtitles_language_order_help(
+        i18n::translate(language, "settings.subtitles.language-order.help").into(),
+    );
     strings.set_s_settings_library_folder_label(
         i18n::translate(language, "settings.library.folder.label").into(),
     );
@@ -3142,6 +3160,12 @@ pub fn apply_pip(ui: &PipWindow, language: Language) {
     );
     strings.set_s_settings_subtitles_search_language_help(
         i18n::translate(language, "settings.subtitles.search-language.help").into(),
+    );
+    strings.set_s_settings_subtitles_language_order_label(
+        i18n::translate(language, "settings.subtitles.language-order.label").into(),
+    );
+    strings.set_s_settings_subtitles_language_order_help(
+        i18n::translate(language, "settings.subtitles.language-order.help").into(),
     );
     strings.set_s_settings_library_folder_label(
         i18n::translate(language, "settings.library.folder.label").into(),
@@ -4001,6 +4025,12 @@ pub fn apply_library(ui: &LibraryWindow, language: Language) {
     strings.set_s_settings_subtitles_search_language_help(
         i18n::translate(language, "settings.subtitles.search-language.help").into(),
     );
+    strings.set_s_settings_subtitles_language_order_label(
+        i18n::translate(language, "settings.subtitles.language-order.label").into(),
+    );
+    strings.set_s_settings_subtitles_language_order_help(
+        i18n::translate(language, "settings.subtitles.language-order.help").into(),
+    );
     strings.set_s_settings_library_folder_label(
         i18n::translate(language, "settings.library.folder.label").into(),
     );
@@ -4858,6 +4888,12 @@ pub fn apply_settings(ui: &SettingsWindow, language: Language) {
     );
     strings.set_s_settings_subtitles_search_language_help(
         i18n::translate(language, "settings.subtitles.search-language.help").into(),
+    );
+    strings.set_s_settings_subtitles_language_order_label(
+        i18n::translate(language, "settings.subtitles.language-order.label").into(),
+    );
+    strings.set_s_settings_subtitles_language_order_help(
+        i18n::translate(language, "settings.subtitles.language-order.help").into(),
     );
     strings.set_s_settings_library_folder_label(
         i18n::translate(language, "settings.library.folder.label").into(),
@@ -5717,6 +5753,12 @@ pub fn apply_onboarding(ui: &OnboardingWindow, language: Language) {
     strings.set_s_settings_subtitles_search_language_help(
         i18n::translate(language, "settings.subtitles.search-language.help").into(),
     );
+    strings.set_s_settings_subtitles_language_order_label(
+        i18n::translate(language, "settings.subtitles.language-order.label").into(),
+    );
+    strings.set_s_settings_subtitles_language_order_help(
+        i18n::translate(language, "settings.subtitles.language-order.help").into(),
+    );
     strings.set_s_settings_library_folder_label(
         i18n::translate(language, "settings.library.folder.label").into(),
     );
@@ -6575,6 +6617,12 @@ pub fn apply_open(ui: &OpenMediaWindow, language: Language) {
     strings.set_s_settings_subtitles_search_language_help(
         i18n::translate(language, "settings.subtitles.search-language.help").into(),
     );
+    strings.set_s_settings_subtitles_language_order_label(
+        i18n::translate(language, "settings.subtitles.language-order.label").into(),
+    );
+    strings.set_s_settings_subtitles_language_order_help(
+        i18n::translate(language, "settings.subtitles.language-order.help").into(),
+    );
     strings.set_s_settings_library_folder_label(
         i18n::translate(language, "settings.library.folder.label").into(),
     );
@@ -7432,6 +7480,12 @@ pub fn apply_customize(ui: &CustomizeWindow, language: Language) {
     );
     strings.set_s_settings_subtitles_search_language_help(
         i18n::translate(language, "settings.subtitles.search-language.help").into(),
+    );
+    strings.set_s_settings_subtitles_language_order_label(
+        i18n::translate(language, "settings.subtitles.language-order.label").into(),
+    );
+    strings.set_s_settings_subtitles_language_order_help(
+        i18n::translate(language, "settings.subtitles.language-order.help").into(),
     );
     strings.set_s_settings_library_folder_label(
         i18n::translate(language, "settings.library.folder.label").into(),

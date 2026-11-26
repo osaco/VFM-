@@ -68,7 +68,28 @@ Notes / limitations:
   repo, so overlay wording is verified by the tested classifier and the live `has-drag` binding,
   while the actual Explorer drag is a manual checklist item. No fake/forced overlay state was
   added to produce a screenshot.
-- Quality gates after this increment: `cargo fmt --all -- --check`, generator `--check` ×3,
+- Quality gates after that increment: `cargo fmt --all -- --check`, generator `--check` ×3,
   `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` — all green
   (88 app + 178 core + 7 platform + 10 wrapper = 283 tests).
+
+## Group 3 — Smart subtitles (commit: `Group 2 (smart subtitles)`)
+
+| Behaviour | Status before | Status after | How tested |
+|---|---|---|---|
+| Same-folder subtitle matched by name | Yes | Yes | `subtitle_matches_video` and `discover_subtitles_preferred` (core + app tests). |
+| Arabic preferred over English | Missing | Yes | `subtitle_language`, `language_order`, `rank_subtitles`; `ranks_arabic_before_english_regardless_of_alphabetical_order` and `discovery_prefers_arabic_over_english`. Default order is `ar,en`, editable in Settings → Subtitles. |
+| Encoding UTF-8 / UTF-16 / Windows-1256 | Partial (BOM only) | Yes | Exact CP1256 table generated from the Unicode mapping; `detects_and_decodes_windows_1256_arabic` decodes real Arabic bytes (`E3 D1 CD C8 C7` → `مرحبا`). |
+| Manual encoding override | Inert setting | Yes | `decode_subtitle_bytes_with` / `SubtitleSession::from_bytes_with_encoding` / `SubtitleController::load_with_encoding`; all load paths pass `settings.subtitle_encoding`. Test asserts override beats detection. |
+| G/H keys shift 100 ms with OSD | Missing | Yes | `Action::SubtitleEarlier/Later` bound to G/H (shuffle moved to K, no conflicts); handler changes `session.delay_ms`, shows the signed value via `format_subtitle_delay` and persists it. `subtitle_sync_keys_are_bound_without_conflicts` + `delay_osd_shows_signed_seconds`. |
+| Remember sync per media / show | Partial (saved presets only) | Yes | `SyncMemory` stores per-file delay with a folder fallback; 3 tests cover file, next-episode inheritance and JSON round-trip. The ticker restores it when the file changes; G/H writes `subtitle-sync.json`. |
+| Friendly empty state with Search | Missing | Yes | `on_load_subtitles` sets `subtitle-empty` when no match; player shows a quiet hint with a Search button wired to the real OpenSubtitles dialog. |
+| Remember selected subtitle track id | Missing | Partial | Presets remember a preferred subtitle *language* and apply it on media open, but libVLC track ids are session-specific and are not persisted per file. No fake track id is stored. |
+
+Notes / limitations:
+- G/H replaced the old H = Shuffle default; shuffle moved to K and `KEYS_VERSION` is 4 so stored
+  key files are re-stamped. All defaults remain remappable in the shortcuts dialog.
+- CP1256 detection is a heuristic for files without a BOM that are not valid UTF-8; the manual
+  override is the authoritative path when the guess is wrong.
+- Quality gates: fmt clean, three generators current, clippy `-D warnings` clean,
+  `cargo test --workspace` **89 app + 187 core + 7 platform + 10 wrapper = 293 tests**, 0 failed.
 
