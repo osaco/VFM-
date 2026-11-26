@@ -256,7 +256,25 @@ JSON round-trip), `crates/core/src/hotkeys.rs` (G/H bindings and no conflicts), 
 | 7 | Empty state | Play a video with no sidecar, choose Load subtitles | Quiet hint with a Search button; clicking it opens the OpenSubtitles dialog | Manual |
 | 8 | Shortcuts dialog | Open F1, confirm G/H and Shuffle = K | No conflict warning; defaults can still be remapped | Unit-tested + Manual |
 
-## 5. Thread-safety invariants to preserve
+## 4j. Layout polish: fullscreen fill and window sizing
+
+Automated coverage: `tools/audit_screens.py` captures every screen and all three fullscreen
+entry points; `tools/probe_shots.py` measures black edge bands and pure-black coverage, so a
+letterboxing regression fails numerically instead of needing an eye on the image. The
+fullscreen captures are committed as `docs/compare/phase-11-fullscreen-*.png`.
+
+| # | Check | How | Expected | Status |
+|---|---|---|---|---|
+| 1 | Fullscreen fills, 16:9 | Open a 16:9 file, press F | Video reaches every edge; probe reports `top=0 bottom=0 left=0 right=0` | Measured (`phase-11-fullscreen-16x9.png`) |
+| 2 | Fullscreen fills, 4:3 | Open `testdata/fourthree-test.png`, press F | No side bars; probe reports zero bands | Measured (`phase-11-fullscreen-4x3.png`) |
+| 3 | Fullscreen fills, portrait | Open `testdata/portrait-test.png`, press F | No side bars; probe reports zero bands | Measured (`phase-11-fullscreen-portrait.png`) |
+| 4 | Every entry point agrees | Compare double-click, the F hotkey, and `--fullscreen` | All three reach monitor size at 0,0 with no bands | Measured (3 routes) |
+| 5 | Windowed aspect preserved | Play 4:3 in a window, resize wide and tall | Picture keeps 4:3 and stays centred; no stretch | Manual |
+| 6 | Window resize is honoured | Maximise, then restore, then drag the window smaller | UI fills the window at every size; no corner-painted layout | Manual |
+| 7 | Minimum size | Drag the window as small as it goes | Stops at 640x360; controls stay reachable | Manual |
+| 8 | F11 does nothing | Press F11 | No fullscreen change (the shipped binding is F) | Manual |
+
+
 
 1. Never call libVLC from a video or event callback; callbacks only swap buffers or `try_send` an `i32` event type.
 2. Never block the UI thread on libVLC state queries; presenters coalesce uploads via `invoke_from_event_loop`.
