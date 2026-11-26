@@ -25,12 +25,18 @@ impl SubtitleController {
         self.source = None;
     }
 
-    /// Load an external subtitle file with encoding detection and format dispatch.
+    /// Load an external subtitle file with automatic encoding detection.
     pub fn load(&mut self, path: &Path) -> Result<usize, String> {
+        self.load_with_encoding(path, "auto")
+    }
+
+    /// Load an external subtitle file, honouring the user's encoding choice when it is not
+    /// `auto`. A wrong explicit choice is visible to the user and can be changed in Settings.
+    pub fn load_with_encoding(&mut self, path: &Path, encoding: &str) -> Result<usize, String> {
         let format = SubtitleFormat::from_path(path)
             .ok_or_else(|| format!("unsupported subtitle extension: {}", path.display()))?;
         let bytes = std::fs::read(path).map_err(|e| format!("read subtitle: {e}"))?;
-        let session = SubtitleSession::from_bytes(&bytes, format);
+        let session = SubtitleSession::from_bytes_with_encoding(&bytes, format, encoding);
         let count = session.len();
         self.session = session;
         self.source = Some(path.to_path_buf());

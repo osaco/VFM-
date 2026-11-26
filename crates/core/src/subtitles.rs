@@ -451,7 +451,46 @@ pub fn cue_at(cues: &[Cue], time_ms: i64) -> Option<&Cue> {
     candidate.contains(time_ms).then_some(candidate)
 }
 
-/// Detect text encoding from a BOM. Defaults to UTF-8.
+/// The 128 upper bytes of Windows-1256, the code page Arabic subtitles are most often saved in.
+/// Generated from the Unicode consortium mapping; `U+FFFD` never appears here (every byte maps).
+#[rustfmt::skip]
+const CP1256: [char; 128] = [
+    '\u{20AC}', '\u{067E}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{02C6}', '\u{2030}', '\u{0679}', '\u{2039}', '\u{0152}', '\u{0686}', '\u{0698}', '\u{0688}',
+    '\u{06AF}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+    '\u{06A9}', '\u{2122}', '\u{0691}', '\u{203A}', '\u{0153}', '\u{200C}', '\u{200D}', '\u{06BA}',
+    '\u{00A0}', '\u{060C}', '\u{00A2}', '\u{00A3}', '\u{00A4}', '\u{00A5}', '\u{00A6}', '\u{00A7}',
+    '\u{00A8}', '\u{00A9}', '\u{06BE}', '\u{00AB}', '\u{00AC}', '\u{00AD}', '\u{00AE}', '\u{00AF}',
+    '\u{00B0}', '\u{00B1}', '\u{00B2}', '\u{00B3}', '\u{00B4}', '\u{00B5}', '\u{00B6}', '\u{00B7}',
+    '\u{00B8}', '\u{00B9}', '\u{061B}', '\u{00BB}', '\u{00BC}', '\u{00BD}', '\u{00BE}', '\u{061F}',
+    '\u{06C1}', '\u{0621}', '\u{0622}', '\u{0623}', '\u{0624}', '\u{0625}', '\u{0626}', '\u{0627}',
+    '\u{0628}', '\u{0629}', '\u{062A}', '\u{062B}', '\u{062C}', '\u{062D}', '\u{062E}', '\u{062F}',
+    '\u{0630}', '\u{0631}', '\u{0632}', '\u{0633}', '\u{0634}', '\u{0635}', '\u{0636}', '\u{00D7}',
+    '\u{0637}', '\u{0638}', '\u{0639}', '\u{063A}', '\u{0640}', '\u{0641}', '\u{0642}', '\u{0643}',
+    '\u{00E0}', '\u{0644}', '\u{00E2}', '\u{0645}', '\u{0646}', '\u{0647}', '\u{0648}', '\u{00E7}',
+    '\u{00E8}', '\u{00E9}', '\u{00EA}', '\u{00EB}', '\u{0649}', '\u{064A}', '\u{00EE}', '\u{00EF}',
+    '\u{064B}', '\u{064C}', '\u{064D}', '\u{064E}', '\u{00F4}', '\u{064F}', '\u{0650}', '\u{00F7}',
+    '\u{0651}', '\u{00F9}', '\u{0652}', '\u{00FB}', '\u{00FC}', '\u{200E}', '\u{200F}', '\u{06D2}',
+];
+
+/// Decode upper Windows-1256 bytes with the exact code-page mapping.
+pub fn decode_windows1256(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len());
+    for &byte in bytes {
+        if byte < 0x80 {
+            out.push(byte as char);
+        } else {
+            out.push(CP1256[(byte - 0x80) as usize]);
+        }
+    }
+    out
+}
+
+/// Detect text encoding from a BOM, falling back to an Arabic-code-page heuristic.
+///
+/// UTF-16 and UTF-8 BOMs are unambiguous. Without a BOM, valid UTF-8 stays UTF-8; byte sequences
+/// that are *not* valid UTF-8 but contain Arabic letters in the CP1256 upper range are reported
+/// as `windows-1256`, which is how Arabic `.srt` files authored in Notepad on Windows are saved.
 pub fn detect_encoding(bytes: &[u8]) -> &'static str {
     if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
         "utf-8-bom"
@@ -459,18 +498,60 @@ pub fn detect_encoding(bytes: &[u8]) -> &'static str {
         "utf-16le"
     } else if bytes.starts_with(&[0xFE, 0xFF]) {
         "utf-16be"
+    } else if std::str::from_utf8(bytes).is_err() && bytes.iter().any(|b| (0xC1..=0xEA).contains(b))
+    {
+        "windows-1256"
     } else {
         "utf-8"
     }
 }
 
-/// Decode subtitle bytes using BOM detection, falling back to lossy UTF-8.
+/// Canonical form of a user-facing encoding choice. Empty and `auto` both mean "detect".
+pub fn normalize_encoding(choice: &str) -> &'static str {
+    match choice
+        .trim()
+        .to_ascii_lowercase()
+        .replace('_', "-")
+        .as_str()
+    {
+        "" | "auto" | "detect" => "auto",
+        "utf8" | "utf-8" | "utf-8-bom" | "bom" => "utf-8",
+        "utf16" | "utf-16" | "utf-16le" => "utf-16le",
+        "utf-16be" => "utf-16be",
+        "cp1256" | "windows1256" | "windows-1256" | "arabic" => "windows-1256",
+        "latin1" | "iso-8859-1" => "latin1",
+        _ => "auto",
+    }
+}
+
+/// Decode subtitle bytes with automatic detection.
 pub fn decode_subtitle_bytes(bytes: &[u8]) -> String {
-    match detect_encoding(bytes) {
-        "utf-8-bom" => String::from_utf8_lossy(&bytes[3..]).into_owned(),
+    decode_subtitle_bytes_with(bytes, "auto")
+}
+
+/// Decode subtitle bytes, applying a manual encoding override when the user picked one.
+///
+/// `auto` detects BOMs first, then falls back to UTF-8 or the CP1256 heuristic. A chosen code
+/// page wins over auto-detection, which is the escape hatch for files the heuristic gets wrong.
+pub fn decode_subtitle_bytes_with(bytes: &[u8], encoding_choice: &str) -> String {
+    let normalized = normalize_encoding(encoding_choice);
+    let encoding = if normalized == "auto" {
+        detect_encoding(bytes)
+    } else {
+        normalized
+    };
+    match encoding {
+        "utf-8" | "utf-8-bom" => {
+            let payload = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+            String::from_utf8_lossy(payload).into_owned()
+        }
         "utf-16le" | "utf-16be" => {
-            let little = detect_encoding(bytes) == "utf-16le";
-            let (words, _): (&[[u8; 2]], &[u8]) = bytes[2..].as_chunks::<2>();
+            let little = encoding == "utf-16le";
+            let payload = bytes
+                .strip_prefix(&[0xFF, 0xFE])
+                .or_else(|| bytes.strip_prefix(&[0xFE, 0xFF]))
+                .unwrap_or(bytes);
+            let (words, _): (&[[u8; 2]], &[u8]) = payload.as_chunks::<2>();
             let words: Vec<u16> = words
                 .iter()
                 .map(|pair| {
@@ -483,6 +564,8 @@ pub fn decode_subtitle_bytes(bytes: &[u8]) -> String {
                 .collect();
             String::from_utf16_lossy(&words)
         }
+        "windows-1256" => decode_windows1256(bytes),
+        "latin1" => bytes.iter().map(|&b| b as char).collect(),
         _ => String::from_utf8_lossy(bytes).into_owned(),
     }
 }
@@ -543,7 +626,16 @@ impl SubtitleSession {
     }
 
     pub fn from_bytes(bytes: &[u8], format: SubtitleFormat) -> Self {
-        Self::from_text(&decode_subtitle_bytes(bytes), format)
+        Self::from_bytes_with_encoding(bytes, format, "auto")
+    }
+
+    /// Build a session with an explicit encoding choice (`auto` detects as usual).
+    pub fn from_bytes_with_encoding(
+        bytes: &[u8],
+        format: SubtitleFormat,
+        encoding_choice: &str,
+    ) -> Self {
+        Self::from_text(&decode_subtitle_bytes_with(bytes, encoding_choice), format)
     }
 
     pub fn len(&self) -> usize {

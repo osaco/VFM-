@@ -189,6 +189,10 @@ export component LibraryWindow inherits Window {
     in-out property <string> breadcrumb: Strings.s_library_home;
     in-out property <string> search-text;
     in-out property <bool> scanning: false;
+    // Drop overlay is bound to Slint's live drag state; the wording comes from the tested
+    // drop classifier so the hint always matches what the drop will actually do.
+    out property <bool> drag-hover <=> dropper.has-drag;
+    in-out property <string> drop-hint;
     in-out property <bool> show-network-form: false;
     in-out property <int> input-mode: 0; // 0 none, 1 folder, 2 file, 3 stream
     in-out property <string> network-url;
@@ -225,6 +229,7 @@ export component LibraryWindow inherits Window {
     // Dropping a file or folder anywhere on the library imports and plays it, so the default
     // screen (the library) accepts drops exactly like the player does.
     pure callback accepts-drop(data-transfer) -> bool;
+    callback drop-hovered(data-transfer);
     callback files-dropped(data-transfer);
 
     function mx(x: length, w: length) -> length {
@@ -232,9 +237,12 @@ export component LibraryWindow inherits Window {
     }
 
     // ---- drop target (whole window) ----
-    DropArea {
+    dropper := DropArea {
         width: 100%; height: 100%;
-        can-drop(event) => { root.accepts-drop(event.data) ? DragAction.copy : DragAction.none }
+        can-drop(event) => {
+            root.drop-hovered(event.data);
+            root.accepts-drop(event.data) ? DragAction.copy : DragAction.none
+        }
         dropped(event) => {
             root.files-dropped(event.data);
             return event.proposed-action;
@@ -565,6 +573,23 @@ export component LibraryWindow inherits Window {
                 tooltip-text: Strings.s_action_close;
                 clicked => { root.close-library(); }
             }
+        }
+    }
+
+    // Translucent drop overlay. Window-relative percentages keep it correct at every DPI
+    // scale without any hand-computed pixel geometry.
+    if root.drag-hover: Rectangle {
+        width: 100%; height: 100%;
+        z: 40;
+        background: Theme.bg-overlay;
+        Text {
+            text: root.drop-hint != "" ? root.drop-hint : Strings.s_gallery_drop_hint;
+            color: Theme.accent;
+            font-family: Theme.font;
+            font-size: Theme.text-6;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
 }

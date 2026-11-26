@@ -26,6 +26,7 @@ use vlc_wrapper::events::PlayerEvent;
 use vlc_wrapper::{swizzle_rgba, Instance, MediaPlayer, PixelFormat};
 
 mod crash;
+mod drop_ui;
 mod fonts;
 mod hotkeys_ui;
 mod i18n;
@@ -318,6 +319,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         crash::set_dir(dir.clone());
     }
     fonts::register()?;
+    // Install the UIPI message filter before any window exists: an elevated VFM must still
+    // accept drags from a normal-integrity Explorer. A failure is logged, never swallowed.
+    if !vfm_platform::allow_low_integrity_drop_messages() {
+        println!("VFM: could not allow low-integrity drag messages; drops from Explorer may be blocked while elevated");
+    }
 
     if args.gallery {
         return run_gallery(&args);
@@ -516,6 +522,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // ---- Phase 5: subtitle controller + external track discovery ----
     let subtitles = Arc::new(Mutex::new(subtitles_ui::SubtitleController::new()));
+    // A subtitle dropped before any video is kept here and applied when the next file opens.
+    let pending_subtitle: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+    // Dropped folders are walked off the UI thread so a large show never freezes the window.
+    let folder_scan = drop_ui::FolderScan::default();
     let seek_cache = Arc::new(vfm_core::SeekThumbnailCache::new(
         data_dir.join("seek-thumbs"),
         64,
@@ -813,35 +823,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
-    // Drop onto the library: folders are imported, files are played. Without this the default
-    // screen (the library) silently ignores drops, which reads as "drag and drop is missing".
-    {
-        let play = Rc::clone(&play_paths);
-        let controller = Arc::clone(&lib_controller);
-        let db = LibraryStore::open(&data_dir.join("library.sqlite"))?;
-        let lib_w = lib.as_weak();
-        lib.on_accepts_drop(|data: DataTransfer| data.has_file_paths());
-        lib.on_files_dropped(move |data: DataTransfer| {
-            let Ok(paths) = data.file_paths() else { return };
-            let mut files = Vec::new();
-            for path in paths.map(|p| p.to_path_buf()).collect::<Vec<_>>() {
-                if !path.is_dir() {
-                    files.push(path);
-                    continue;
-                }
-                {
-                    let mut c = controller.lock().unwrap();
-                    if let Err(e) = c.scan_folder(&db, &path, false) {
-                        eprintln!("folder scan failed: {e}");
-                    }
-                }
-                if let Some(w) = lib_w.upgrade() {
-                    refresh_lib(&w, &db, &controller);
-                }
-            }
-            play(vfm_core::open_media::collect_media(files));
-        });
-    }
+    // Library drops are registered together with the player drops below, once the shared
+    // classifier-backed handler exists. Both windows must behave identically.
     // Submit a folder/file/stream path.
     {
         let lib_w = lib.as_weak();
@@ -1992,62 +1975,255 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    {
-        let ui_weak = ui.as_weak();
+    // Shared drop intake. Both windows use it so a video dropped on the library behaves exactly
+    // like one dropped on the player. All decisions come from the tested core classifier.
+    let set_drop_hint: Rc<dyn Fn(DataTransfer)> = {
+        let ui_w = ui.as_weak();
+        let lib_w = lib.as_weak();
+        let current = Arc::clone(&current_path);
+        Rc::new(move |data: DataTransfer| {
+            let paths: Vec<PathBuf> = data
+                .file_paths()
+                .map(|list| list.map(|p| p.to_path_buf()).collect())
+                .unwrap_or_default();
+            let text = data.plain_text().ok().map(|s| s.to_string());
+            let has_media = current.lock().unwrap().exists();
+            let key = vfm_core::drop_overlay_hint(&paths, text.as_deref(), has_media);
+            let hint: slint::SharedString = i18n::translate(i18n::ui_language(), key).into();
+            if let Some(u) = ui_w.upgrade() {
+                u.set_drop_hint(hint.clone());
+            }
+            if let Some(l) = lib_w.upgrade() {
+                l.set_drop_hint(hint);
+            }
+        })
+    };
+    let handle_drop: Rc<dyn Fn(Vec<PathBuf>, Option<String>)> = {
+        let instance = Arc::clone(&instance);
         let p = Arc::clone(&player);
-        let instance_arc = Arc::clone(&instance);
         let queue = Arc::clone(&queue);
         let current = Arc::clone(&current_path);
         let smtc = Arc::clone(&smtc);
-        let pip_weak = pip_weak.clone();
+        let ui_w = ui.as_weak();
+        let lib_w = lib.as_weak();
+        let pip_w = pip_weak.clone();
         let sc = Arc::clone(&subtitles);
+        let pending = Arc::clone(&pending_subtitle);
+        let scan = folder_scan.clone();
         let preset_db = db_path.clone();
-        ui.on_accepts_drop(|data: DataTransfer| data.has_file_paths());
-        ui.on_files_dropped(move |data: DataTransfer| {
-            let Ok(paths) = data.file_paths() else { return };
-            // Drop only what the player can actually open: a stray .txt or a folder of
-            // documents should not replace whatever is playing.
-            let media: Vec<PathBuf> = vfm_core::open_media::collect_media(
-                paths.map(|p| p.to_path_buf()).collect::<Vec<_>>(),
-            );
-            if media.is_empty() {
-                if let Some(u) = ui_weak.upgrade() {
-                    u.invoke_osd(
-                        "".into(),
-                        i18n::translate(i18n::ui_language(), "osd.not-media").into(),
-                    );
+        let settings_store = settings.clone();
+        Rc::new(move |raw: Vec<PathBuf>, text: Option<String>| {
+            let has_media_now = current.lock().unwrap().exists();
+            let plan = vfm_core::plan_drop(&raw, text.as_deref(), has_media_now);
+            match plan.action {
+                vfm_core::DropAction::Play => {
+                    // A folder cannot be classified into individual files without walking it.
+                    // Do that off the UI thread; the ticker finishes the job when it is done.
+                    if !plan.folders.is_empty() {
+                        scan.start(plan.folders.clone());
+                        osd_message(&ui_w, "drop.scanning");
+                        return;
+                    }
+                    let Some(first) = plan.media.first().cloned() else {
+                        return;
+                    };
+                    {
+                        let mut q = queue.lock().unwrap();
+                        q.clear();
+                        for path in &plan.media {
+                            q.enqueue(MediaItem::new(path.clone()));
+                        }
+                        let _ = q.play(0);
+                    }
+                    if let Err(e) = swap_media(&instance, &p, &first) {
+                        eprintln!("drop playback failed: {e}");
+                        osd_named(&ui_w, "drop.open-failed", &first.display().to_string());
+                        return;
+                    }
+                    *current.lock().unwrap() = first.clone();
+                    apply_preset_for_path(&preset_db, &ui_w, &p, &sc, &first);
+                    if let Some(s) = smtc.as_ref() {
+                        s.set_playing(true);
+                    }
+                    let label: slint::SharedString = filename_label(&first).into();
+                    if let Some(u) = ui_w.upgrade() {
+                        u.set_filename(label.clone());
+                        u.set_playing(true);
+                        u.set_seek_position(0.0);
+                        library_ui::push_queue_rows(&u, &queue.lock().unwrap());
+                        u.window().show().ok();
+                    }
+                    if let Some(l) = lib_w.upgrade() {
+                        l.window().hide().ok();
+                    }
+                    if let Some(pp) = pip_w.upgrade() {
+                        pp.set_filename(label);
+                        pp.set_playing(true);
+                        pp.set_seek_position(0.0);
+                    }
+                    // Video + subtitle together: pair them. A subtitle waiting from an earlier
+                    // drop is consumed only when this drop carried none of its own.
+                    let chosen = plan
+                        .subtitles
+                        .first()
+                        .cloned()
+                        .or_else(|| pending.lock().unwrap().take());
+                    if let Some(sub) = chosen {
+                        let encoding = settings_store.get().subtitle_encoding.clone();
+                        load_dropped_subtitle(&sc, &sub, &encoding, &ui_w);
+                    }
+                    if plan.media.len() > 1 {
+                        osd_message(&ui_w, "drop.added-queue");
+                    }
                 }
-                return;
+                vfm_core::DropAction::AddSubtitle => {
+                    if let Some(sub) = plan.subtitles.first() {
+                        let encoding = settings_store.get().subtitle_encoding.clone();
+                        load_dropped_subtitle(&sc, sub, &encoding, &ui_w);
+                    }
+                }
+                vfm_core::DropAction::AddSubtitleLater => {
+                    *pending.lock().unwrap() = plan.subtitles.first().cloned();
+                    osd_message(&ui_w, "drop.subtitle-pending");
+                }
+                vfm_core::DropAction::LoadPlaylist => {
+                    let Some(file) = plan.playlists.first() else {
+                        return;
+                    };
+                    let Ok(bytes) = std::fs::read(file) else {
+                        osd_named(&ui_w, "drop.open-failed", &file.display().to_string());
+                        return;
+                    };
+                    let text = String::from_utf8_lossy(&bytes);
+                    let ext = file
+                        .extension()
+                        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+                        .unwrap_or_default();
+                    let urls: Vec<String> = if ext == "pls" {
+                        open_media::parse_pls(&text)
+                    } else {
+                        let base = file.parent().map(|p| p.display().to_string());
+                        vfm_core::parse_m3u(&text, base.as_deref())
+                            .into_iter()
+                            .map(|entry| entry.url)
+                            .collect()
+                    };
+                    let Some(first_url) = urls.first().cloned() else {
+                        osd_message(&ui_w, "drop.unsupported");
+                        return;
+                    };
+                    {
+                        let mut q = queue.lock().unwrap();
+                        q.clear();
+                        for url in &urls {
+                            q.enqueue(MediaItem::new(PathBuf::from(format!("stream:{url}"))));
+                        }
+                        let _ = q.play(0);
+                    }
+                    if let Err(e) = swap_media_location(&instance, &p, &first_url) {
+                        eprintln!("playlist open failed: {e}");
+                        osd_named(&ui_w, "drop.open-failed", &first_url);
+                        return;
+                    }
+                    *current.lock().unwrap() = PathBuf::from(format!("stream:{first_url}"));
+                    if let Some(u) = ui_w.upgrade() {
+                        u.set_filename(first_url.clone().into());
+                        u.set_playing(true);
+                        u.set_seek_position(0.0);
+                        library_ui::push_queue_rows(&u, &queue.lock().unwrap());
+                        u.window().show().ok();
+                    }
+                    if let Some(l) = lib_w.upgrade() {
+                        l.window().hide().ok();
+                    }
+                    osd_message(&ui_w, "drop.playlist-loaded");
+                }
+                vfm_core::DropAction::OpenLink => {
+                    let Some(url) = plan.links.first().cloned() else {
+                        return;
+                    };
+                    if let Err(e) = swap_media_location(&instance, &p, &url) {
+                        eprintln!("dropped stream failed: {e}");
+                        osd_named(&ui_w, "drop.open-failed", &url);
+                        return;
+                    }
+                    *current.lock().unwrap() = PathBuf::from(format!("stream:{url}"));
+                    if let Some(u) = ui_w.upgrade() {
+                        u.set_filename(url.clone().into());
+                        u.set_playing(true);
+                        u.set_seek_position(0.0);
+                        u.window().show().ok();
+                    }
+                    if let Some(l) = lib_w.upgrade() {
+                        l.window().hide().ok();
+                    }
+                    osd_message(&ui_w, "drop.stream-opened");
+                }
+                vfm_core::DropAction::Unsupported => {
+                    // Never blank the picture because a stray file was dropped.
+                    osd_message(&ui_w, "drop.unsupported");
+                }
             }
-            let dropped: Vec<PathBuf> = {
-                let mut q = queue.lock().unwrap();
-                media
-                    .into_iter()
-                    .inspect(|path| {
-                        q.enqueue(MediaItem::new(path));
-                    })
-                    .collect()
-            };
-            let Some(path) = dropped.first() else { return };
-            if let Err(e) = swap_media(&instance_arc, &p, path) {
-                eprintln!("drop playback failed: {e}");
-                return;
+        })
+    };
+    {
+        let hover = Rc::clone(&set_drop_hint);
+        let drop = Rc::clone(&handle_drop);
+        ui.on_accepts_drop(|data: DataTransfer| data.has_file_paths() || data.has_plain_text());
+        ui.on_drop_hovered(move |data: DataTransfer| hover(data));
+        ui.on_files_dropped(move |data: DataTransfer| {
+            let paths: Vec<PathBuf> = data
+                .file_paths()
+                .map(|list| list.map(|p| p.to_path_buf()).collect())
+                .unwrap_or_default();
+            let text = data.plain_text().ok().map(|s| s.to_string());
+            drop(paths, text);
+        });
+    }
+    {
+        // The library is the default screen. It accepts exactly the same drop payloads as the
+        // player, including dropped links and subtitles, through the same tested handler.
+        let hover = Rc::clone(&set_drop_hint);
+        let drop = Rc::clone(&handle_drop);
+        lib.on_accepts_drop(|data: DataTransfer| data.has_file_paths() || data.has_plain_text());
+        lib.on_drop_hovered(move |data: DataTransfer| hover(data));
+        lib.on_files_dropped(move |data: DataTransfer| {
+            let paths: Vec<PathBuf> = data
+                .file_paths()
+                .map(|list| list.map(|p| p.to_path_buf()).collect())
+                .unwrap_or_default();
+            let text = data.plain_text().ok().map(|s| s.to_string());
+            drop(paths, text);
+        });
+    }
+
+    // A UI-thread timer publishes folder-scan progress and delivers the finished list to the
+    // same handler used for ordinary drops. It ends the scan on cancel without playing anything.
+    {
+        let timer = Timer::default();
+        let scan = folder_scan.clone();
+        let drop = Rc::clone(&handle_drop);
+        let ui_w = ui.as_weak();
+        timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+            let snap = scan.snapshot();
+            if let Some(u) = ui_w.upgrade() {
+                u.set_drop_scan_active(snap.active);
+                u.set_drop_scan_count(snap.found as i32);
             }
-            *current.lock().unwrap() = path.clone();
-            apply_preset_for_path(&preset_db, &ui_weak, &p, &sc, path);
-            if let Some(s) = smtc.as_ref() {
-                s.set_playing(true);
+            if let Some(files) = scan.take() {
+                if files.is_empty() {
+                    osd_message(&ui_w, "drop.folder-empty");
+                } else {
+                    drop(files, None);
+                }
             }
-            let label: slint::SharedString = filename_label(path).into();
-            if let Some(u) = ui_weak.upgrade() {
-                u.set_filename(label.clone());
-                u.set_playing(true);
-                u.set_seek_position(0.0);
-            }
-            if let Some(pp) = pip_weak.upgrade() {
-                pp.set_filename(label);
-                pp.set_playing(true);
-                pp.set_seek_position(0.0);
+        });
+        let scan = folder_scan.clone();
+        let ui_w = ui.as_weak();
+        ui.on_cancel_drop_scan(move || {
+            scan.cancel();
+            if let Some(u) = ui_w.upgrade() {
+                u.set_drop_scan_active(false);
             }
         });
     }
@@ -4252,6 +4428,69 @@ fn apply_preset_for_path(
     }
 }
 
+/// Show a translated, language-neutral OSD confirmation. No key badge: action messages are
+/// feedback, not shortcut hints.
+fn osd_message(ui: &slint::Weak<PlayerWindow>, key: &str) {
+    if let Some(u) = ui.upgrade() {
+        let text = i18n::translate(i18n::ui_language(), key);
+        u.invoke_osd("".into(), text.into());
+    }
+}
+
+/// Show a confirmation with a file/stream name appended after a colon.
+fn osd_named(ui: &slint::Weak<PlayerWindow>, key: &str, name: &str) {
+    if let Some(u) = ui.upgrade() {
+        let prefix = i18n::translate(i18n::ui_language(), key);
+        u.invoke_osd("".into(), format!("{prefix}: {name}").into());
+    }
+}
+
+/// Load an external subtitle dropped by the user and confirm it on screen.
+fn load_dropped_subtitle(
+    controller: &Arc<Mutex<subtitles_ui::SubtitleController>>,
+    path: &Path,
+    encoding: &str,
+    ui: &slint::Weak<PlayerWindow>,
+) {
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    let mut sc = controller.lock().unwrap();
+    match sc.load_with_encoding(path, encoding) {
+        Ok(cues) => {
+            sc.session.enabled = true;
+            if let Some(u) = ui.upgrade() {
+                u.set_subtitle_text("".into());
+            }
+            println!("VFM loaded {cues} dropped cue(s) from {}", path.display());
+            drop(sc);
+            osd_named(ui, "drop.subtitle-added", &name);
+        }
+        Err(e) => {
+            drop(sc);
+            eprintln!("dropped subtitle failed: {e}");
+            osd_named(ui, "drop.open-failed", &name);
+        }
+    }
+}
+
+/// Open a network location on the existing player. Streams have no local file to pre-parse,
+/// so aspect alignment is left to the frame callback path.
+fn swap_media_location(
+    instance: &Arc<Instance>,
+    player: &Arc<MediaPlayer>,
+    url: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let media = instance.media_from_location(url)?;
+    *AB_LOOP.lock().unwrap() = (None, None);
+    VIDEO_ASPECT.store(0.0f32.to_bits(), Ordering::Relaxed);
+    player.set_media(&media);
+    player.play()?;
+    OPEN_GENERATION.fetch_add(1, Ordering::Relaxed);
+    Ok(())
+}
+
 /// Resolve a user-supplied media path to an absolute one.
 ///
 /// Paths typed on the command line may be relative, but library rows, watch
@@ -4379,7 +4618,17 @@ fn skip_media(
         index.and_then(|i| q.items().get(i).map(|item| item.path.clone()))
     };
     let Some(path) = path else { return };
-    if let Err(e) = swap_media(instance, player, &path) {
+    // Queue entries created from a dropped playlist carry `stream:<url>` so the next item can
+    // be handed to libVLC as a location instead of a (non-existent) local file.
+    let stream_url = path
+        .to_str()
+        .and_then(|text| text.strip_prefix("stream:"))
+        .map(ToOwned::to_owned);
+    let opened = match stream_url.as_deref() {
+        Some(url) => swap_media_location(instance, player, url),
+        None => swap_media(instance, player, &path),
+    };
+    if let Err(e) = opened {
         eprintln!("media skip failed: {e}");
         return;
     }

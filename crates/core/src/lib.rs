@@ -4,6 +4,7 @@
 //! This crate never calls into an OS or into libVLC; it is trivially unit-testable.
 
 pub mod bookmarks;
+pub mod drop;
 pub mod hotkeys;
 pub mod layout;
 pub mod library;
@@ -30,6 +31,11 @@ pub use bookmarks::{
     add as add_bookmark, closest as closest_bookmark, list as list_bookmarks,
     neighbour as neighbour_bookmark, remove as remove_bookmark, rename as rename_bookmark,
     Bookmark, BookmarkError, DEDUPE_TOLERANCE_MS,
+};
+pub use drop::{
+    classify_path as classify_drop_path, overlay_hint as drop_overlay_hint, plan_drop,
+    sort_natural, DropAction, DropKind, DropPlan, PLAYLIST_EXTENSIONS as DROP_PLAYLIST_EXTENSIONS,
+    SUBTITLE_EXTENSIONS as DROP_SUBTITLE_EXTENSIONS,
 };
 pub use hotkeys::{
     apply_binding, default_bindings, find_conflicts, normalize_combo, Action, Binding, Conflict,
@@ -69,9 +75,9 @@ pub use settings_schema::{
 pub use state::{PlaybackState, PlayerSnapshot};
 pub use store::LibraryStore;
 pub use subtitles::{
-    cue_at, decode_subtitle_bytes, detect_encoding, parse, parse_ass, parse_srt, parse_webvtt,
-    shift_cues, subtitle_matches_video, Cue, SubtitleFormat, SubtitleSession, SubtitleStyle,
-    TimedCue,
+    cue_at, decode_subtitle_bytes, decode_subtitle_bytes_with, decode_windows1256, detect_encoding,
+    normalize_encoding, parse, parse_ass, parse_srt, parse_webvtt, shift_cues,
+    subtitle_matches_video, Cue, SubtitleFormat, SubtitleSession, SubtitleStyle, TimedCue,
 };
 pub use telemetry::{TelemetryAccumulator, TelemetrySnapshot};
 pub use time::{format_timecode, format_timecode_long, parse_timecode};

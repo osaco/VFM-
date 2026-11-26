@@ -127,6 +127,35 @@ fn expand_home(text: &str) -> String {
     text.to_string()
 }
 
+/// Parse a `.pls` playlist into its media locations, in entry order.
+///
+/// PLS is an ini-style list: `File1=…`, `File2=…`, with a `NumberOfEntries` hint that we
+/// deliberately ignore — some writers get it wrong, and the `FileN` keys are authoritative.
+/// Blank locations and repeated keys are skipped.
+pub fn parse_pls(input: &str) -> Vec<String> {
+    let mut entries: Vec<(u64, String)> = Vec::new();
+    for raw in input.lines() {
+        let line = raw.trim().trim_start_matches('\u{feff}');
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let Some(number) = key
+            .strip_prefix("File")
+            .and_then(|rest| rest.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        let value = value.trim().trim_matches('"');
+        if value.is_empty() || entries.iter().any(|(n, _)| *n == number) {
+            continue;
+        }
+        entries.push((number, value.to_string()));
+    }
+    entries.sort_by_key(|(number, _)| *number);
+    entries.into_iter().map(|(_, value)| value).collect()
+}
+
 /// A DirectShow capture source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptureSpec {
@@ -556,5 +585,21 @@ mod tests {
     fn unknown_preset_ids_are_rejected() {
         assert!(ConvertPreset::by_id("nope").is_none());
         assert!(StreamPreset::by_id("nope").is_none());
+    }
+
+    #[test]
+    fn pls_entries_are_read_in_file_order() {
+        let text = "[playlist]\nNumberOfEntries=3\nFile2=http://two.test/live\n\
+                    Title2=Second\nFile1=http://one.test/live\nFile3=\nVersion=2\n";
+        assert_eq!(
+            parse_pls(text),
+            vec!["http://one.test/live", "http://two.test/live"]
+        );
+    }
+
+    #[test]
+    fn pls_ignores_wrong_number_of_entries_and_duplicate_keys() {
+        let text = "[playlist]\nNumberOfEntries=99\nFile1=first\nFile1=duplicate\n";
+        assert_eq!(parse_pls(text), vec!["first"]);
     }
 }

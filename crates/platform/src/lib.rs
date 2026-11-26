@@ -212,6 +212,33 @@ pub fn clipboard_text() -> Option<String> {
     }
 }
 
+/// Allow drag & drop messages from lower-integrity processes.
+///
+/// When VFM runs elevated but Explorer does not, Windows blocks the shell's drag messages by
+/// default and a drop silently does nothing. The process-wide message filter is the documented
+/// mitigation and needs no HWND, so it can be installed before the Slint window exists. Returns
+/// `true` only when all three messages were accepted; a `false` is logged, not hidden.
+#[cfg(windows)]
+pub fn allow_low_integrity_drop_messages() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{ChangeWindowMessageFilter, MSGFLT_ADD};
+
+    const WM_DROPFILES: u32 = 0x0233;
+    const WM_COPYDATA: u32 = 0x004A;
+    const WM_COPYGLOBALDATA: u32 = 0x0049;
+    // SAFETY: ChangeWindowMessageFilter takes plain message ids and a flag; it reads no caller
+    // pointers and either succeeds or reports a Windows error we surface as `false`.
+    unsafe {
+        ChangeWindowMessageFilter(WM_DROPFILES, MSGFLT_ADD).is_ok()
+            && ChangeWindowMessageFilter(WM_COPYDATA, MSGFLT_ADD).is_ok()
+            && ChangeWindowMessageFilter(WM_COPYGLOBALDATA, MSGFLT_ADD).is_ok()
+    }
+}
+
+#[cfg(not(windows))]
+pub fn allow_low_integrity_drop_messages() -> bool {
+    true
+}
+
 /// Friendly names of the capture devices DirectShow currently exposes, split by kind.
 ///
 /// These are the exact names libVLC's `dshow` module accepts for `dshow-vdev` / `dshow-adev`,
@@ -429,6 +456,12 @@ mod tests {
                 assert!(seen.insert(name), "duplicate device name: {name}");
             }
         }
+    }
+
+    #[test]
+    fn drop_message_filter_is_total() {
+        // The host may be non-elevated or non-Windows; the call must never panic or hang.
+        let _ = super::allow_low_integrity_drop_messages();
     }
 
     #[test]

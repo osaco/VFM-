@@ -30,7 +30,7 @@ cargo test --workspace
 cargo build --release -p vfm-app
 ```
 
-Expected counts after the mouse-UX increment: **86 app + 165 core + 6 platform + 10 wrapper + 0 doc-test failures** (267 total). The five new core tests exercise the double-click third classification and the chrome auto-hide rule (`crates/core/src/pointer.rs`). Cargo may print non-fatal `error deleting lock file for incremental compilation ... Access is denied` warnings on this host; the commands still exit 0.
+Expected counts after the smart-drop increment: **88 app + 178 core + 7 platform + 10 wrapper + 0 doc-test failures** (283 total). The new core tests exercise drop classification, natural episode ordering and playlist parsing; the new app tests exercise the cancellable background folder scan. Cargo may print non-fatal `error deleting lock file for incremental compilation ... Access is denied` warnings on this host; the commands still exit 0.
 
 ## 3. Headless engine acceptance (two files, resume, persistence)
 
@@ -214,6 +214,29 @@ $env:LIBVLC_PATH = "$PWD\vendor\libvlc"
 | 9 | Auto-apply next episode | Play another episode from the same folder | Saved subtitle delay/style and audio/video settings apply automatically | Ready |
 | 10 | Load / rename / delete | Double-click or Apply, rename, delete rows | State updates and survives restart with the same `--data-dir` | Ready |
 | 11 | Arabic RTL | Switch language to Arabic and open the sidebar | Labels translate and the panel mirrors to the left edge | Ready |
+
+## 4h. Smart drag & drop (groups 1-2 of the UX brief)
+
+Automated coverage: `crates/core/src/drop.rs` (11 classifier/plan/natural-sort tests),
+`crates/app/src/drop_ui.rs` (2 background-scan tests), `open_media::parse_pls` (2 tests) and the
+platform message-filter totality test. Run the full gate block in §2; after this increment the
+expected total is **88 app + 178 core + 7 platform + 10 wrapper = 283 tests**.
+
+Manual / Windows checks (real Explorer drag — no synthetic drop harness exists here):
+
+| # | Check | How | Expected | Status |
+|---|---|---|---|---|
+| 1 | One video drop | Drag `testdata/1080p60.mp4` onto the player | Translucent overlay reads "Drop to play" during the drag; file plays immediately | Manual |
+| 2 | Several episodes | Drag `Ep2.mkv`, `E10.mkv`, `E1.mkv` together | Overlay reads "Drop to add to queue"; `E1` plays first, queue order is `E1, Ep2, E10` | Unit-tested order + Manual |
+| 3 | Subtitle on playing video | Drag `Movie.ar.srt` over a playing film | Overlay reads "Drop to load subtitle"; OSD `Subtitle added: Movie.ar.srt`, cues render | Manual |
+| 4 | Video + subtitle | Drag `Movie.mkv` and `Movie.ar.srt` together | Video plays with that subtitle active | Unit-tested pairing + Manual |
+| 5 | Subtitle with no video | Drop `Movie.srt` on the library home screen | OSD "Subtitle kept for the next video"; next dropped video loads it | Manual |
+| 6 | Link text | Copy `https://example.test/live.m3u8`, drop the selection | Overlay "Drop to open stream"; stream opens in the same window | Manual |
+| 7 | Playlist | Drop `channels.m3u` / `radio.pls` | Overlay "Drop to load playlist"; first entry plays, queue holds the rest | Manual |
+| 8 | Unsupported file | Drop `notes.txt` | Overlay "This file type is not supported"; current video keeps playing | Manual |
+| 9 | Folder | Drop a TV-show folder over the player | Scan panel shows a live file count with a working Cancel; when done, the first episode plays in natural order | Manual |
+| 10 | Elevated process | Right-click `VFM.exe` → Run as administrator, drag from a normal Explorer | Drop is accepted. Startup prints no UIPI warning | Manual — needs admin on this host |
+| 11 | HiDPI | Repeat checks 1–3 at 125 %, 150 %, 200 % system scaling | Overlay covers the whole window and text stays centred (window-relative layout) | Manual |
 
 ## 5. Thread-safety invariants to preserve
 

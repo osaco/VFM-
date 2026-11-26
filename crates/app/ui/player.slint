@@ -42,7 +42,13 @@ export component PlayerWindow inherits Window {
     in-out property <int> volume-level: 100;
     in-out property <bool> playing: false;
     in-out property <bool> muted: false;
-    in-out property <bool> drag-hover;
+    // Bound to the live Slint drop target so the translucent overlay only shows while a drag
+    // is actually over the window. The text is set from the tested drop classifier in Rust.
+    out property <bool> drag-hover <=> dropper.has-drag;
+    in-out property <string> drop-hint;
+    // Background folder scan progress, shown as a small panel with a real cancel button.
+    in-out property <bool> drop-scan-active: false;
+    in-out property <int> drop-scan-count: 0;
     in-out property <bool> chrome-visible: true;
     in-out property <bool> chrome-hidden: false;
     in-out property <bool> context-menu-show: false;
@@ -259,7 +265,10 @@ export component PlayerWindow inherits Window {
     callback toggle-maximize();
     callback volume-wheeled(float);
     pure callback accepts-drop(data-transfer) -> bool;
+    // Called on every drag hover so the overlay can name the action before the user lets go.
+    callback drop-hovered(data-transfer);
     callback files-dropped(data-transfer);
+    callback cancel-drop-scan();
 
     function reveal-chrome() {
         root.chrome-visible = true;
@@ -377,7 +386,10 @@ export component PlayerWindow inherits Window {
 
         dropper := DropArea {
             width: 100%; height: 100%;
-            can-drop(event) => { root.accepts-drop(event.data) ? DragAction.copy : DragAction.none }
+            can-drop(event) => {
+                root.drop-hovered(event.data);
+                root.accepts-drop(event.data) ? DragAction.copy : DragAction.none
+            }
             dropped(event) => {
                 root.files-dropped(event.data);
                 return event.proposed-action;
@@ -1253,13 +1265,43 @@ export component PlayerWindow inherits Window {
             }
         }
 
+        // ---------- background folder scan ----------
+        if root.drop-scan-active: Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: Theme.space-4;
+            width: Theme.tooltip-width + Theme.space-7;
+            height: Theme.control-height-lg;
+            z: 30;
+            border-radius: Theme.radius-lg;
+            background: Theme.bg-overlay;
+            border-width: Theme.border-width;
+            border-color: Theme.border-default;
+            HorizontalLayout {
+                padding-left: Theme.space-3;
+                padding-right: Theme.space-3;
+                spacing: Theme.space-3;
+                Text {
+                    text: Strings.s_drop_scanning + " " + root.drop-scan-count;
+                    color: Theme.text-primary;
+                    font-family: Theme.font;
+                    font-size: Theme.text-3;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                VfmButton {
+                    text: Strings.s_action_cancel;
+                    clicked => { root.cancel-drop-scan(); }
+                }
+            }
+        }
+
         // ---------- drop hint ----------
         if root.drag-hover: Rectangle {
             width: 100%; height: 100%;
             z: 20;
             background: Theme.bg-overlay;
             Text {
-                text: Strings.s_gallery_drop_hint;
+                text: root.drop-hint != "" ? root.drop-hint : Strings.s_gallery_drop_hint;
                 color: Theme.accent;
                 font-family: Theme.font;
                 font-size: Theme.text-6;
