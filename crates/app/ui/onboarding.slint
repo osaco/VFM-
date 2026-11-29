@@ -211,5 +211,17 @@ export component OnboardingWindow inherits Window {
         }
     }
 
-    // TEMP EXPERIMENT: scope removed
+    // First-run must be finishable from the keyboard alone: Enter accepts the choices,
+    // Escape skips them. This scope is the window's fallback, so a key reaches it when no
+    // focused item (a theme card, an accent swatch, a button) handled it. A focused button
+    // accepts Enter itself, so Start is never fired twice.
+    forward-focus: ob-keys;
+    ob-keys := FocusScope {
+        width: 100%; height: 100%;
+        key-pressed(event) => {
+            if Keys.is-escape(event.text) { root.skip(); return accept; }
+            if Keys.is-enter(event.text) { root.start(); return accept; }
+            reject
+        }
+    }
 }

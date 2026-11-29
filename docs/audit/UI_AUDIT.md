@@ -47,7 +47,7 @@ This is where the audit found the most real breakage, all of it pre-existing.
 |---|---|
 | Shortcut paragraph clipped mid-word by the card's `clip: true` | **FIXED / VERIFIED** |
 | Third theme card ("Light") outside the window | **FIXED / VERIFIED** |
-| **Skip / Start row never painted at all** | **FOUND — NOT FIXED** |
+| **Skip / Start row never painted at all** | **FIXED / VERIFIED** |
 | Brand mark was a VLC-style cone in `vfm-256.png` + `vfm.ico` | **FIXED / VERIFIED** — restored to the committed VFM wordmark; see [`FIGMA_COMPARISON.md`](FIGMA_COMPARISON.md) |
 
 ### The clipping, and why the obvious fix was wrong
@@ -64,26 +64,34 @@ With no floor, each card kept its content width and the third landed outside the
 Both confirmed in [`evidence/onboarding-fixed.png`](evidence/onboarding-fixed.png): all three cards visible, each previewing
 its own theme, and the paragraph wraps inside the card.
 
-### Skip / Start — diagnosis, and why it is still open
+### Skip / Start — closed
 
-Proved with a marker test rather than by eye. A 30×30 magenta `Rectangle` placed as the **first**
-child of the body layout renders (1444 px found at (39,68)); the same marker in the **action row**
-renders **zero** pixels. The row is not hidden behind something — it is laid out outside the window.
+The earlier marker test was right: the row was laid out outside the window. The window is created
+and immediately `hide()`-den at startup, so Slint sized it from `preferred-height` before it had a
+monitor to read a scale factor from — 660 **physical** px for content laid out in **logical** px.
+At 125% that is a window ~20% shorter than its own content, and the last row fell off the bottom.
 
-The window is created and immediately `hide()`-den at startup, so Slint sizes it before it has a
-monitor to read a scale factor from: it asks for 660 logical px and gets 660 **physical**, while the
-content is laid out in logical px. On this 125% display that is a window ~20% smaller than its own
-content, and the last row falls off the bottom.
+What actually fixes it is making the body shrinkable instead of trying to guess the window size:
+the choices now live in a `Flickable` with `min-height: 0px` (a `Flickable` reports its content's
+min-height by default, so it never shrank and the outer layout overflowed), with `vertical-stretch: 1`,
+while the Skip/Start row keeps its own height outside the scroll area. The row is therefore painted
+whatever the DPI does, and the choices scroll if they do not fit.
 
-Two fixes were tried and rejected on evidence:
-- `window.set_size(PhysicalSize::new(640.0 * scale, 660.0 * scale))` after `show()` —
-  `scale_factor()` returned ≈0.82 here, so it shrank the window further (526 px wide). Reverted.
-- Zeroing the `Flickable`'s `min-height` — reasonable, kept, but not sufficient on its own.
+The keyboard path was rebuilt at the same time. The window now carries a root `FocusScope` with
+`forward-focus` — Escape fires Skip, Enter fires Start — and each theme card and accent swatch got
+its own `FocusScope` so Tab reaches them. That scope is the fallback: a focused button accepts Enter
+itself, so Start is not fired twice.
 
-Left open because the correct fix is about **when** the window is realised, not what size is
-requested, and that touches window lifecycle for every auxiliary window. It is not a silent failure:
-`Enter` fires Start and `Escape` fires Skip through the `FocusScope`, so first-run is completable by
-keyboard — but a mouse-only user cannot finish it. **This is the highest-value remaining bug.**
+Verified live on this 125% display with `tools/ui_probe.py`, which starts the app on a throw-away
+profile so first-run really appears:
+
+| check | command | result |
+|---|---|---|
+| row painted | `--title VFM --out shot.png -- --onboarding` | [`evidence/onboarding-skip-start-125.png`](evidence/onboarding-skip-start-125.png) — both buttons visible |
+| mouse | `--click-in-window 697,800 --expect-gone` | PASS — window hidden |
+| Enter | `--send return --expect-gone` | PASS |
+| Escape | `--send escape --expect-gone` | PASS |
+| Arabic / RTL | `--language ar --out shot.png` | [`evidence/onboarding-arabic-125.png`](evidence/onboarding-arabic-125.png) — row mirrored to the left, still inside the window |
 
 ## 4. Settings & shortcut dialog
 

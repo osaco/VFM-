@@ -80,6 +80,13 @@ struct Args {
     /// Initial gallery language: en or ar.
     #[arg(long, default_value = "en")]
     gallery_language: String,
+    /// Override the persisted interface language for this run: en or ar.
+    ///
+    /// RTL is a first-class requirement, so every screen has to be checkable in Arabic
+    /// without hand-writing a settings.toml (and without the user losing their choice:
+    /// this only affects the running process).
+    #[arg(long, value_name = "LANG")]
+    language: Option<String>,
     /// Pixel format requested from libVLC: rgba (no UI-thread work) or rv32 (BGRA, swizzled).
     #[arg(long, default_value = "rgba")]
     chroma: String,
@@ -732,7 +739,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let ui = PlayerWindow::new()?;
     // Honour the persisted theme and language instead of always booting dark/English.
-    let startup_language = settings.get().language;
+    let startup_language = match args.language.as_deref() {
+        Some("ar") => vfm_core::Language::Ar,
+        Some("en") => vfm_core::Language::En,
+        _ => settings.get().language,
+    };
     let startup_mode = theme_mode(settings.get().theme);
     strings_ui::apply_player(&ui, startup_language);
     ui.global::<Theme>().set_mode(startup_mode);
