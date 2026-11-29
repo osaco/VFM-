@@ -32,6 +32,7 @@ METRIC_ORDER = [
     "menu-width", "menu-row-height", "dialog-width",
     "tooltip-width", "tab-min-width", "scrollbar-width",
     "thumbnail-width", "thumbnail-height",
+    "preview-width", "preview-time-height", "preview-min-width", "preview-gap",
 ]
 
 

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use slint::SharedString;
-use vfm_core::hotkeys::{find_conflicts, normalize_combo, Action, HotkeyConfig};
+use vfm_core::hotkeys::{find_conflicts, normalize_combo, Action, Category, HotkeyConfig};
 use vfm_core::Language;
 
 use crate::i18n::translate;
@@ -88,6 +88,10 @@ pub fn label_key(action: Action) -> &'static str {
         Action::ZoomCycle => "hotkey.zoom_cycle",
         Action::SubtitleEarlier => "hotkey.subtitle_earlier",
         Action::SubtitleLater => "hotkey.subtitle_later",
+        Action::AudioDelayEarlier => "hotkey.audio_delay_earlier",
+        Action::AudioDelayLater => "hotkey.audio_delay_later",
+        Action::ToggleSubtitles => "hotkey.toggle_subtitles",
+        Action::AspectRatioCycle => "hotkey.aspect_cycle",
     }
 }
 
@@ -103,11 +107,40 @@ pub fn action_at(index: i32) -> Option<Action> {
     Action::all().get(index.max(0) as usize).copied()
 }
 
-pub fn rows(config: &HotkeyConfig, language: Language) -> Vec<HotkeyRow> {
+/// Rows for the shortcut dialog, grouped by category in [`Category::all`] order.
+///
+/// `query` filters on the action name or the key combo (case-insensitive). When it matches,
+/// the group heading is only drawn on the first row of that group, so a filtered list still
+/// reads as sections rather than one long column.
+pub fn rows_filtered(config: &HotkeyConfig, language: Language, query: &str) -> Vec<HotkeyRow> {
     let conflicts = find_conflicts(&config.bindings);
-    Action::all()
-        .iter()
-        .map(|action| {
+    let needle = query.trim().to_lowercase();
+
+    let mut out = Vec::new();
+    for category in Category::all() {
+        let matched: Vec<Action> = Action::all()
+            .iter()
+            .copied()
+            .filter(|action| action.category() == *category)
+            .filter(|action| {
+                if needle.is_empty() {
+                    return true;
+                }
+                let label = translate(language, label_key(*action)).to_lowercase();
+                let combo = config
+                    .bindings
+                    .iter()
+                    .find(|b| b.action == *action)
+                    .map(|b| b.key.to_lowercase())
+                    .unwrap_or_default();
+                label.contains(&needle) || combo.contains(&needle)
+            })
+            .collect();
+        if matched.is_empty() {
+            continue;
+        }
+        let heading = translate(language, category.i18n_key());
+        for (position, action) in matched.iter().enumerate() {
             let combo = config
                 .bindings
                 .iter()
@@ -117,20 +150,41 @@ pub fn rows(config: &HotkeyConfig, language: Language) -> Vec<HotkeyRow> {
             let conflict = conflicts.iter().any(|c| {
                 c.key == normalize_combo(&combo) && (c.first == *action || c.second == *action)
             });
-            HotkeyRow {
+            out.push(HotkeyRow {
                 label: translate(language, label_key(*action)).into(),
                 combo: combo.into(),
                 action: action_index(*action),
                 conflict,
-            }
-        })
-        .collect()
+                header: if position == 0 {
+                    heading.into()
+                } else {
+                    "".into()
+                },
+            });
+        }
+    }
+    out
+}
+
+/// Unfiltered rows, the shape every caller used before the dialog grew a search box.
+pub fn rows(config: &HotkeyConfig, language: Language) -> Vec<HotkeyRow> {
+    rows_filtered(config, language, "")
 }
 
 /// Turn a captured key event into the canonical combo string.
 ///
 /// Windows reports Ctrl+letter as an ASCII control character (Ctrl+B arrives as `0x02`),
 /// so the letter is recovered from the code before normalising.
+///
+/// Slint's Win32 backend does not name special keys the way other backends do: arrow
+/// keys, F-keys and company arrive as private-use codepoints (U+F700..), Escape as
+/// `0x1b`, Delete as `0x7f`. Those are mapped to the same canonical names the bindings
+/// use (`ArrowUp`, `F5`, ...) so the remappable table keeps working on Windows.
+///
+/// The produced character also depends on the active keyboard layout: with an Arabic
+/// layout the physical F key types `ب`, so a plain text match would never hit the "F"
+/// binding. Single characters are therefore mapped back to their physical key (US layout
+/// symbol) before normalising, keeping hotkeys layout-independent.
 pub fn combo_from(text: &str, ctrl: bool, shift: bool, alt: bool) -> Option<String> {
     let mut chars = text.chars();
     let first = chars.next()?;
@@ -140,23 +194,131 @@ pub fn combo_from(text: &str, ctrl: bool, shift: bool, alt: bool) -> Option<Stri
     }
     let code = first as u32;
     let key = if code < 0x20 || code == 0x7f {
-        if (1..=26).contains(&code) {
-            ((b'A' + (code as u8 - 1)) as char).to_string()
-        } else if code == 0x09 {
-            "Tab".to_string()
-        } else if code == 0x0d {
-            "Enter".to_string()
-        } else if code == 0x08 {
-            "Backspace".to_string()
-        } else {
-            return None;
+        // Whitespace and Enter have to win over the Ctrl+letter range: the same codes
+        // double as Ctrl+I / Ctrl+J / Ctrl+H / Ctrl+M, and the plain key is what a user
+        // pressing Tab, Enter or Backspace meant.
+        match code {
+            0x09 => "Tab",
+            0x0a | 0x0d => "Enter",
+            0x08 => "Backspace",
+            0x1b => "Escape",
+            0x7f => "Delete",
+            // Slint encodes modifier keys themselves in this range. Treating Ctrl as
+            // Ctrl+Q (0x11) would quit the app merely because Control was pressed.
+            0x10..=0x18 => return None,
+            1..=26 => {
+                let letter = (b'A' + (code as u8 - 1)) as char;
+                return Some(normalize_combo(&with_modifiers(
+                    &letter.to_string(),
+                    ctrl,
+                    shift,
+                    alt,
+                )));
+            }
+            _ => return None,
         }
+        .to_string()
     } else if first == ' ' {
         "Space".to_string()
+    } else if let Some(named) = named_key(code) {
+        named.to_string()
     } else {
-        first.to_string()
+        physical_key(first).to_string()
     };
     Some(normalize_combo(&with_modifiers(&key, ctrl, shift, alt)))
+}
+
+/// Slint's private-use codepoints for keys that have no printable text.
+///
+/// Verified empirically against the Win32 backend this app ships with: arrows occupy
+/// U+F700..F703, F1..F12 continue from F704, and the navigation cluster lives around
+/// F727..F72D. Codes without a canonical name here stay untouched.
+fn named_key(code: u32) -> Option<&'static str> {
+    Some(match code {
+        0xf700 => "ArrowUp",
+        0xf701 => "ArrowDown",
+        0xf702 => "ArrowLeft",
+        0xf703 => "ArrowRight",
+        0xf704..=0xf70f => {
+            static F_KEYS: [&str; 12] = [
+                "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+            ];
+            return F_KEYS.get((code - 0xf704) as usize).copied();
+        }
+        0xf727 => "Insert",
+        0xf729 => "Home",
+        0xf72b => "End",
+        0xf72c => "PageUp",
+        0xf72d => "PageDown",
+        _ => return None,
+    })
+}
+
+/// Map the character a key press produced back to the physical key that produced it.
+///
+/// Already-canonical characters (ASCII letters and digits) pass through unchanged, so an
+/// English layout is unaffected. Any other character goes through `VkKeyScanW`, which
+/// answers "which virtual key types this?" for the current layout; the virtual key is
+/// then rendered as its US-layout symbol, matching how bindings are stored.
+fn physical_key(first: char) -> char {
+    if first.is_ascii_alphanumeric() {
+        return first;
+    }
+    let produced = match remap_via_layout(first) {
+        Some(key) => key,
+        None => return first,
+    };
+    // Reject characters that need more than plain Shift to type (AltGr and friends): the
+    // event's modifiers are reported separately, and a remap here would misattribute them.
+    if produced.vk == 0 || (produced.mods & !1) != 0 {
+        return first;
+    }
+    match produced.vk {
+        0x41..=0x5A | 0x30..=0x39 => produced.vk as u8 as char,
+        0xBA => ';',
+        0xBB => '=',
+        0xBC => ',',
+        0xBD => '-',
+        0xBE => '.',
+        0xBF => '/',
+        0xC0 => '`',
+        0xDB => '[',
+        0xDC => '\\',
+        0xDD => ']',
+        0xDE => '\'',
+        _ => first,
+    }
+}
+
+struct ScannedKey {
+    vk: u32,
+    mods: u8,
+}
+
+// The only unsafe in this crate: one pure Win32 query with no preconditions on its
+// arguments, in the same spirit the crate-wide deny comment already allows for.
+#[allow(unsafe_code)]
+#[cfg(windows)]
+fn remap_via_layout(first: char) -> Option<ScannedKey> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::VkKeyScanW;
+    // VkKeyScanW only takes UTF-16 code units; anything outside the BMP cannot be a
+    // single-key type anyway.
+    if (first as u32) > 0xFFFF {
+        return None;
+    }
+    let scanned = unsafe { VkKeyScanW(first as u16) };
+    if scanned == -1 {
+        return None;
+    }
+    Some(ScannedKey {
+        vk: ((scanned & 0xff) as u8) as u32,
+        mods: (((scanned >> 8) & 0xff) as u8) & 0b111,
+    })
+}
+
+#[cfg(not(windows))]
+fn remap_via_layout(_first: char) -> Option<ScannedKey> {
+    None
 }
 
 fn with_modifiers(key: &str, ctrl: bool, shift: bool, alt: bool) -> String {
@@ -205,6 +367,62 @@ pub fn status_text(language: Language, error: &str, combo: &str) -> SharedString
 mod tests {
     use super::*;
     use vfm_core::hotkeys::Binding;
+
+    #[test]
+    fn rows_are_grouped_and_each_group_isheaded_once() {
+        let rows = rows(&HotkeyConfig::default(), en());
+        // Every action appears exactly once.
+        assert_eq!(rows.len(), Action::all().len());
+        // The first row of each group carries a heading; nothing else does.
+        let headings: Vec<&str> = rows
+            .iter()
+            .filter(|r| !r.header.is_empty())
+            .map(|r| r.header.as_str())
+            .collect();
+        assert_eq!(
+            headings.len(),
+            Category::all().len(),
+            "one heading per group"
+        );
+        assert_eq!(headings[0], "Playback");
+        // Rows of the same group are contiguous.
+        let mut seen: Vec<String> = Vec::new();
+        for row in &rows {
+            let cat = action_at(row.action).unwrap().category();
+            let name = format!("{cat:?}");
+            if !seen.contains(&name) {
+                assert!(
+                    seen.iter().all(|s| s != &name),
+                    "{name} must not reappear after another group"
+                );
+                seen.push(name);
+            }
+        }
+    }
+
+    #[test]
+    fn the_search_matches_labels_and_combos() {
+        let config = HotkeyConfig::default();
+        let by_label = rows_filtered(&config, en(), "bookmark");
+        assert!(!by_label.is_empty());
+        assert!(by_label
+            .iter()
+            .all(|r| r.label.to_lowercase().contains("bookmark")));
+
+        // Searching a combo finds the action bound to it, and its group still gets a heading.
+        let by_combo = rows_filtered(&config, en(), "ctrl+o");
+        assert_eq!(by_combo.len(), 1);
+        assert_eq!(by_combo[0].action, action_index(Action::OpenFile));
+        assert!(!by_combo[0].header.is_empty());
+
+        // Case and surrounding spaces do not matter.
+        assert_eq!(
+            rows_filtered(&config, en(), "  FULLSCREEN ").len(),
+            rows_filtered(&config, en(), "fullscreen").len()
+        );
+        assert!(rows_filtered(&config, en(), "nothing-matches-this").is_empty());
+        assert_eq!(rows_filtered(&config, en(), "").len(), Action::all().len());
+    }
 
     fn en() -> Language {
         Language::En
@@ -261,7 +479,70 @@ mod tests {
         );
         assert_eq!(combo_from(" ", false, false, false).unwrap(), "Space");
         assert_eq!(combo_from("x", false, true, false).unwrap(), "Shift+X");
-        assert_eq!(combo_from("\u{7f}", false, false, false), None);
+        assert_eq!(combo_from("\u{7f}", false, false, false).unwrap(), "Delete");
+    }
+
+    #[test]
+    fn win32_special_keys_map_to_binding_names() {
+        // Slint's Win32 backend reports special keys as private-use codepoints and
+        // control codes; combo_from has to canonicalise them to the binding names.
+        assert_eq!(
+            combo_from("\u{f700}", false, false, false).unwrap(),
+            "ArrowUp"
+        );
+        assert_eq!(
+            combo_from("\u{f701}", false, false, false).unwrap(),
+            "ArrowDown"
+        );
+        assert_eq!(
+            combo_from("\u{f702}", false, false, false).unwrap(),
+            "ArrowLeft"
+        );
+        assert_eq!(
+            combo_from("\u{f703}", false, false, false).unwrap(),
+            "ArrowRight"
+        );
+        assert_eq!(combo_from("\u{f708}", false, false, false).unwrap(), "F5");
+        assert_eq!(
+            combo_from("\u{f727}", false, false, false).unwrap(),
+            "Insert"
+        );
+        assert_eq!(combo_from("\u{f729}", false, false, false).unwrap(), "Home");
+        assert_eq!(combo_from("\u{f72b}", false, false, false).unwrap(), "End");
+        assert_eq!(
+            combo_from("\u{f72c}", false, false, false).unwrap(),
+            "PageUp"
+        );
+        assert_eq!(
+            combo_from("\u{f72d}", false, false, false).unwrap(),
+            "PageDown"
+        );
+    }
+
+    #[test]
+    fn modifier_keys_are_not_shortcuts() {
+        for code in 0x10..=0x18 {
+            let text = char::from_u32(code).unwrap().to_string();
+            assert_eq!(combo_from(&text, true, true, true), None);
+        }
+    }
+
+    #[test]
+    fn control_codes_beat_the_ctrl_letter_range() {
+        // Tab/Enter/Backspace/Escape collide with Ctrl+I/J/H/[ in the 1..=26 range;
+        // the plain key must win, matching what a user pressing those keys meant.
+        assert_eq!(combo_from("\t", false, false, false).unwrap(), "Tab");
+        assert_eq!(combo_from("\n", false, false, false).unwrap(), "Enter");
+        assert_eq!(combo_from("\r", false, false, false).unwrap(), "Enter");
+        assert_eq!(
+            combo_from("\u{8}", false, false, false).unwrap(),
+            "Backspace"
+        );
+        assert_eq!(combo_from("\u{1b}", false, false, false).unwrap(), "Escape");
+        // Ctrl+B still resolves through its control code (with Ctrl reported held).
+        assert_eq!(combo_from("\u{2}", true, false, false).unwrap(), "Ctrl+B");
+        // Ctrl+letter code that no other meaning claims keeps working.
+        assert_eq!(combo_from("\u{1}", true, false, false).unwrap(), "Ctrl+A");
     }
 
     #[test]

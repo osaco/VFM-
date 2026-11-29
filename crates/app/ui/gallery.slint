@@ -130,6 +130,7 @@ export component GalleryWindow inherits Window {
                 VfmIconButton {
                     icon: @image-url("../../../assets/icons/control/close.svg");
                     tooltip-text: Strings.s_action_close;
+                    tooltip-flip: !Theme.rtl;
                     clicked => { root.close-gallery(); }
                 }
             }

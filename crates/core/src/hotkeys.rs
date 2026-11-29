@@ -4,6 +4,63 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Groups used by the shortcut dialog so 46 actions read as a list of sections instead of
+/// one long column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Category {
+    Playback,
+    Seeking,
+    Audio,
+    Subtitles,
+    Video,
+    Interface,
+    Bookmarks,
+    Files,
+}
+
+impl Category {
+    pub fn all() -> &'static [Category] {
+        &[
+            Self::Playback,
+            Self::Seeking,
+            Self::Audio,
+            Self::Subtitles,
+            Self::Video,
+            Self::Interface,
+            Self::Bookmarks,
+            Self::Files,
+        ]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Playback => "Playback",
+            Self::Seeking => "Seeking & speed",
+            Self::Audio => "Audio",
+            Self::Subtitles => "Subtitles",
+            Self::Video => "Video & window",
+            Self::Interface => "Interface",
+            Self::Bookmarks => "Bookmarks",
+            Self::Files => "Files & library",
+        }
+    }
+
+    /// i18n key for the heading, so the dialog localises with everything else.
+    pub fn i18n_key(self) -> &'static str {
+        match self {
+            Self::Playback => "hotkey.cat.playback",
+            Self::Seeking => "hotkey.cat.seeking",
+            Self::Audio => "hotkey.cat.audio",
+            Self::Subtitles => "hotkey.cat.subtitles",
+            Self::Video => "hotkey.cat.video",
+            Self::Interface => "hotkey.cat.interface",
+            Self::Bookmarks => "hotkey.cat.bookmarks",
+            Self::Files => "hotkey.cat.files",
+        }
+    }
+}
+
 /// Actions a hotkey can trigger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -52,6 +109,14 @@ pub enum Action {
     SubtitleEarlier,
     /// Shift subtitle cues 100 ms later (H).
     SubtitleLater,
+    /// Shift audio 50 ms earlier, the sibling of the subtitle sync keys.
+    AudioDelayEarlier,
+    /// Shift audio 50 ms later.
+    AudioDelayLater,
+    /// Turn the subtitle track off and back on again.
+    ToggleSubtitles,
+    /// Step through the aspect ratios the sidebar offers.
+    AspectRatioCycle,
 }
 
 impl Action {
@@ -99,6 +164,10 @@ impl Action {
             Self::ZoomCycle,
             Self::SubtitleEarlier,
             Self::SubtitleLater,
+            Self::AudioDelayEarlier,
+            Self::AudioDelayLater,
+            Self::ToggleSubtitles,
+            Self::AspectRatioCycle,
         ]
     }
 
@@ -146,7 +215,84 @@ impl Action {
             Self::ZoomCycle => "Cycle zoom",
             Self::SubtitleEarlier => "Subtitle earlier",
             Self::SubtitleLater => "Subtitle later",
+            Self::AudioDelayEarlier => "Audio earlier",
+            Self::AudioDelayLater => "Audio later",
+            Self::ToggleSubtitles => "Subtitles on / off",
+            Self::AspectRatioCycle => "Cycle aspect ratio",
         }
+    }
+
+    /// Which group the shortcut dialog files this action under.
+    pub fn category(self) -> Category {
+        match self {
+            Self::TogglePlay
+            | Self::Play
+            | Self::Pause
+            | Self::Stop
+            | Self::Next
+            | Self::Previous
+            | Self::Repeat
+            | Self::Shuffle
+            | Self::AbLoop => Category::Playback,
+            Self::SeekForward
+            | Self::SeekBackward
+            | Self::FrameStep
+            | Self::RateUp
+            | Self::RateDown
+            | Self::RateReset => Category::Seeking,
+            Self::VolumeUp
+            | Self::VolumeDown
+            | Self::Mute
+            | Self::Audio
+            | Self::AudioDelayEarlier
+            | Self::AudioDelayLater => Category::Audio,
+            Self::Subtitles
+            | Self::SubtitleEarlier
+            | Self::SubtitleLater
+            | Self::ToggleSubtitles => Category::Subtitles,
+            Self::Fullscreen
+            | Self::PictureInPicture
+            | Self::Video
+            | Self::Snapshot
+            | Self::ZoomCycle
+            | Self::AspectRatioCycle => Category::Video,
+            Self::ToggleQueue
+            | Self::ToggleLibrary
+            | Self::ToggleSettings
+            | Self::ToggleSidebar
+            | Self::HideUi
+            | Self::Quit
+            | Self::Back
+            | Self::Forward => Category::Interface,
+            Self::Bookmark | Self::BookmarkNext | Self::BookmarkPrevious => Category::Bookmarks,
+            Self::OpenFile | Self::OpenFolder | Self::OpenNetwork | Self::Search => Category::Files,
+        }
+    }
+
+    /// Whether holding the key should keep firing the action.
+    ///
+    /// Only actions that *step* a value are repeatable. Everything else is a toggle or a
+    /// one-shot side effect, and OS key repeat would run it many times a second: holding
+    /// `Space` would flicker play/pause, holding `R` would fill the disk with snapshots,
+    /// holding `B` would keep rewriting the A-B loop and holding `Ctrl+B` would bury the
+    /// bookmark list in duplicates of the same second.
+    pub fn allows_auto_repeat(self) -> bool {
+        matches!(
+            self,
+            Self::VolumeUp
+                | Self::VolumeDown
+                | Self::SeekForward
+                | Self::SeekBackward
+                | Self::RateUp
+                | Self::RateDown
+                | Self::SubtitleEarlier
+                | Self::SubtitleLater
+                | Self::AudioDelayEarlier
+                | Self::AudioDelayLater
+                | Self::FrameStep
+                | Self::BookmarkNext
+                | Self::BookmarkPrevious
+        )
     }
 }
 
@@ -317,6 +463,11 @@ pub fn default_bindings() -> Vec<Binding> {
         // G/H are the documented subtitle-sync keys; shuffle moves to K so no key is bound twice.
         Binding::new(Action::SubtitleEarlier, "G"),
         Binding::new(Action::SubtitleLater, "H"),
+        // Audio sync sits next to subtitle sync; Alt keeps it clear of the seek arrows.
+        Binding::new(Action::AudioDelayEarlier, "Alt+J"),
+        Binding::new(Action::AudioDelayLater, "Alt+K"),
+        Binding::new(Action::ToggleSubtitles, "Ctrl+Shift+V"),
+        Binding::new(Action::AspectRatioCycle, "Ctrl+Shift+Z"),
         Binding::new(Action::Shuffle, "K"),
         Binding::new(Action::HideUi, "Ctrl+\\"),
         Binding::new(Action::Quit, "Ctrl+Q"),
@@ -335,7 +486,7 @@ pub fn default_bindings() -> Vec<Binding> {
 }
 
 /// Bumped when the shipped defaults change, so a stored file is re-stamped.
-pub const KEYS_VERSION: u32 = 4;
+pub const KEYS_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HotkeyConfig {
@@ -482,10 +633,91 @@ mod tests {
     }
 
     #[test]
+    fn only_stepping_actions_repeat() {
+        // Toggles and one-shots must fire once per physical press.
+        for a in [
+            Action::TogglePlay,
+            Action::Stop,
+            Action::Fullscreen,
+            Action::PictureInPicture,
+            Action::Snapshot,
+            Action::Bookmark,
+            Action::AbLoop,
+            Action::HideUi,
+            Action::Quit,
+            Action::OpenFile,
+            Action::ZoomCycle,
+            Action::Mute,
+        ] {
+            assert!(!a.allows_auto_repeat(), "{a:?} must not auto-repeat");
+        }
+        for a in [
+            Action::VolumeUp,
+            Action::VolumeDown,
+            Action::SeekForward,
+            Action::SeekBackward,
+            Action::RateUp,
+            Action::RateDown,
+            Action::SubtitleEarlier,
+            Action::SubtitleLater,
+            Action::FrameStep,
+        ] {
+            assert!(a.allows_auto_repeat(), "{a:?} should auto-repeat");
+        }
+        // Every declared action is deliberately in one camp or the other.
+        assert_eq!(Action::all().len(), 46);
+    }
+
+    #[test]
     fn every_action_has_a_label() {
-        assert_eq!(Action::all().len(), 42);
+        assert_eq!(Action::all().len(), 46);
         for action in Action::all() {
             assert!(!action.label().is_empty());
         }
+    }
+
+    #[test]
+    fn every_action_is_filed_in_a_category() {
+        // A new action that nobody grouped would silently disappear from the dialog, which
+        // sorts by category.
+        for action in Action::all() {
+            let cat = action.category();
+            assert!(
+                Category::all().contains(&cat),
+                "{action:?} has an unknown category"
+            );
+            assert!(!cat.label().is_empty());
+            assert!(cat.i18n_key().starts_with("hotkey.cat."));
+        }
+        // Each group must be reachable, otherwise the dialog renders an empty heading.
+        for cat in Category::all() {
+            assert!(
+                Action::all().iter().any(|a| a.category() == *cat),
+                "{cat:?} has no actions"
+            );
+        }
+    }
+
+    #[test]
+    fn the_sync_and_track_actions_are_bound_and_unique() {
+        let bindings = default_bindings();
+        let key = |action| {
+            bindings
+                .iter()
+                .find(|b| b.action == action)
+                .map(|b| b.key.as_str())
+        };
+        assert_eq!(key(Action::AudioDelayEarlier), Some("Alt+J"));
+        assert_eq!(key(Action::AudioDelayLater), Some("Alt+K"));
+        assert_eq!(key(Action::ToggleSubtitles), Some("Ctrl+Shift+V"));
+        assert_eq!(key(Action::AspectRatioCycle), Some("Ctrl+Shift+Z"));
+        // Every action except the two redundant ones has a default binding.
+        let unbound: Vec<Action> = Action::all()
+            .iter()
+            .copied()
+            .filter(|a| key(*a).unwrap_or_default().is_empty())
+            .collect();
+        assert_eq!(unbound, vec![Action::Play, Action::Pause]);
+        assert!(find_conflicts(&bindings).is_empty());
     }
 }

@@ -2,6 +2,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File tools/install.ps1
 #   powershell -ExecutionPolicy Bypass -File tools/install.ps1 -NoDesktop
+#   powershell -ExecutionPolicy Bypass -File tools/install.ps1 -Executable target\release\VFM.icon.exe -IconPath assets\branding\vfm.ico
 #
 # Layout produced:
 #   %LOCALAPPDATA%\Programs\VFM\VFM.exe
@@ -16,6 +17,8 @@
 
 param(
     [string]$InstallDir = "$env:LOCALAPPDATA\Programs\VFM",
+    [string]$Executable,
+    [string]$IconPath,
     [switch]$NoDesktop,
     [switch]$NoStartMenu
 )
@@ -24,14 +27,21 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 # Either build directory may hold the newest binary (target\release has a stuck lock file on
 # this machine, so builds sometimes land in target2). Pick whichever exe is fresher.
-$exe = @(
-    (Join-Path $root "target\release\VFM.exe"),
-    (Join-Path $root "target2\release\VFM.exe")
-) | Where-Object { Test-Path $_ } |
-    Sort-Object { (Get-Item $_).LastWriteTime } -Descending |
-    Select-Object -First 1
+if ($Executable) {
+    $exe = (Resolve-Path $Executable).Path
+} else {
+    $exe = @(
+        (Join-Path $root "target\release\VFM.icon.exe"),
+        (Join-Path $root "target2\release\VFM.icon.exe"),
+        (Join-Path $root "target\release\VFM.exe"),
+        (Join-Path $root "target2\release\VFM.exe")
+    ) | Where-Object { Test-Path $_ } |
+        Sort-Object { (Get-Item $_).LastWriteTime } -Descending |
+        Select-Object -First 1
+}
 $libvlc = Join-Path $root "vendor\libvlc"
-$icon = Join-Path $root "assets\branding\vfm.ico"
+if (-not $IconPath) { $IconPath = Join-Path $root "assets\branding\vfm.ico" }
+$icon = (Resolve-Path $IconPath).Path
 
 if (-not $exe) { throw "missing target\release\VFM.exe - run: cargo build --release -p vfm-app" }
 if (-not (Test-Path (Join-Path $libvlc "libvlc.dll"))) { throw "missing libVLC runtime in vendor\libvlc" }

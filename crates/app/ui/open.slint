@@ -5,7 +5,7 @@
 
 import { Theme } from "theme.slint";
 import { Strings } from "strings.slint";
-import { VfmButton } from "components.slint";
+import { Keys, VfmButton } from "components.slint";
 
 export struct RecentRow {
     title: string,
@@ -32,6 +32,7 @@ component FieldRow inherits Rectangle {
         font-size: Theme.text-2;
         vertical-alignment: center;
         horizontal-alignment: Theme.rtl ? right : left;
+        overflow: elide;
     }
     Rectangle {
         y: 24px;
@@ -94,7 +95,11 @@ component DeviceList inherits Rectangle {
             border-color: Theme.border-subtle;
             background: Theme.bg-surface;
             clip: true;
-            VerticalLayout {
+            Flickable {
+                width: 100%; height: 52px;
+                content-height: device-layout.preferred-height;
+                device-layout := VerticalLayout {
+                    spacing: 2px;
                 for device in root.devices: Rectangle {
                     height: 26px;
                     touch := TouchArea {
@@ -120,6 +125,7 @@ component DeviceList inherits Rectangle {
                         overflow: elide;
                         horizontal-alignment: Theme.rtl ? right : left;
                     }
+                }
                 }
             }
         }
@@ -228,6 +234,7 @@ export component OpenMediaWindow inherits Window {
                             font-size: Theme.text-3;
                             vertical-alignment: center;
                             horizontal-alignment: Theme.rtl ? right : left;
+                            overflow: elide;
                         }
                         mode-touch := TouchArea {
                             width: 100%; height: 100%;
@@ -387,18 +394,22 @@ export component OpenMediaWindow inherits Window {
                         border-width: Theme.border-width;
                         border-color: Theme.border-subtle;
                         background: Theme.bg-surface;
-                        Text {
-                            x: Theme.space-3;
-                            y: Theme.space-3;
-                            width: parent.width - Theme.space-6;
-                            height: parent.height - Theme.space-6;
-                            text: root.clipboard-text == "" ? Strings.s_open_clipboard_empty : root.clipboard-text;
-                            color: root.clipboard-text == "" ? Theme.text-secondary : Theme.text-body;
-                            font-family: Theme.font;
-                            font-size: Theme.text-3;
-                            wrap: word-wrap;
-                            vertical-alignment: top;
-                            horizontal-alignment: Theme.rtl ? right : left;
+                        Flickable {
+                            width: 100%; height: 100%;
+                            content-height: clipboard-layout.preferred-height;
+                            clipboard-layout := VerticalLayout {
+                                padding: Theme.space-3;
+                                Text {
+                                    width: 100%;
+                                    text: root.clipboard-text == "" ? Strings.s_open_clipboard_empty : root.clipboard-text;
+                                    color: root.clipboard-text == "" ? Theme.text-secondary : Theme.text-body;
+                                    font-family: Theme.font;
+                                    font-size: Theme.text-3;
+                                    wrap: word-wrap;
+                                    vertical-alignment: top;
+                                    horizontal-alignment: Theme.rtl ? right : left;
+                                }
+                            }
                         }
                     }
                     HorizontalLayout {
@@ -480,7 +491,7 @@ export component OpenMediaWindow inherits Window {
                         alignment: start;
                         for label[i] in root.preset-labels: Rectangle {
                             height: 100%;
-                            width: 92px;
+                            width: 80px;
                             horizontal-stretch: 0;
                             border-radius: Theme.radius-md;
                             border-width: Theme.border-width;
@@ -494,6 +505,7 @@ export component OpenMediaWindow inherits Window {
                                 font-size: Theme.text-2;
                                 vertical-alignment: center;
                                 horizontal-alignment: center;
+                                overflow: elide;
                             }
                             convert-preset-touch := TouchArea {
                                 width: 100%; height: 100%;
@@ -550,7 +562,7 @@ export component OpenMediaWindow inherits Window {
                         alignment: start;
                         for label[i] in root.preset-labels: Rectangle {
                             height: 100%;
-                            width: 92px;
+                            width: 80px;
                             horizontal-stretch: 0;
                             border-radius: Theme.radius-md;
                             border-width: Theme.border-width;
@@ -564,6 +576,7 @@ export component OpenMediaWindow inherits Window {
                                 font-size: Theme.text-2;
                                 vertical-alignment: center;
                                 horizontal-alignment: center;
+                                overflow: elide;
                             }
                             stream-preset-touch := TouchArea {
                                 width: 100%; height: 100%;
@@ -578,6 +591,7 @@ export component OpenMediaWindow inherits Window {
                         font-size: Theme.text-3;
                         height: Theme.text-3 * Theme.line-height;
                         horizontal-alignment: Theme.rtl ? right : left;
+                        overflow: elide;
                     }
                     Text {
                         text: Strings.s_open_stream_hint;
@@ -599,7 +613,8 @@ export component OpenMediaWindow inherits Window {
             border-radius: Theme.radius-pill;
             background: Theme.bg-control;
             Rectangle {
-                width: max(parent.width * root.progress, 0px);
+                x: Theme.rtl ? parent.width - self.width : 0px;
+                width: parent.width * clamp(root.progress, 0, 1);
                 height: 100%;
                 border-radius: Theme.radius-pill;
                 background: Theme.accent;
@@ -627,7 +642,10 @@ export component OpenMediaWindow inherits Window {
             }
             VfmButton {
                 text: root.cancel-label;
-                clicked => { root.dismissed(); }
+                clicked => {
+                    if root.busy { root.stop(); }
+                    root.dismissed();
+                }
             }
             VfmButton {
                 text: root.action-label;
@@ -635,6 +653,23 @@ export component OpenMediaWindow inherits Window {
                 disabled: root.busy;
                 clicked => { root.action(); }
             }
+        }
+    }
+
+    forward-focus: open-scope;
+    open-scope := FocusScope {
+        width: 100%; height: 100%;
+        key-pressed(event) => {
+            if Keys.is-escape(event.text) {
+                if root.busy { root.stop(); }
+                root.dismissed();
+                return accept;
+            }
+            if Keys.is-enter(event.text) && !root.busy {
+                root.action();
+                return accept;
+            }
+            reject
         }
     }
 }

@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { Strings } from "strings.slint";
-import { VfmButton } from "components.slint";
+import { Keys, VfmButton } from "components.slint";
 
 export component OnboardingWindow inherits Window {
     min-width: 640px;
@@ -24,12 +24,26 @@ export component OnboardingWindow inherits Window {
     callback skip();
 
     VerticalLayout {
-        padding: Theme.space-6;
-        spacing: Theme.space-4;
+        padding: Theme.space-5;
+        spacing: Theme.space-3;
+
+        // The choices scroll; Skip/Start stay put below them. Without this the body is
+        // taller than the 660px window and the only way out of first-run is unreachable.
+        ob-scroll := Flickable {
+            vertical-stretch: 1;
+            // A Flickable reports its content's min-height by default, so it never shrank and
+            // the outer layout overflowed the 660px window: Skip/Start, the last row, was
+            // clipped out of existence. Zeroing the floor lets the row take its own height.
+            min-height: 0px;
+            content-width: ob-scroll.width;
+            content-height: ob-body.preferred-height;
+
+        ob-body := VerticalLayout {
+            spacing: Theme.space-3;
 
         Image {
-            height: 56px;
-            width: 56px;
+            height: 48px;
+            width: 48px;
             source: @image-url("../../../assets/branding/vfm-256.png");
             image-fit: contain;
         }
@@ -37,9 +51,10 @@ export component OnboardingWindow inherits Window {
             text: Strings.s_onboarding_title;
             color: Theme.text-primary;
             font-family: Theme.font;
-            font-size: Theme.text-8;
+            font-size: Theme.text-7;
             font-weight: 600;
-            height: Theme.text-8 * Theme.line-height;
+            height: Theme.text-7 * Theme.line-height;
+            overflow: elide;
             horizontal-alignment: Theme.rtl ? right : left;
         }
         Text {
@@ -47,7 +62,8 @@ export component OnboardingWindow inherits Window {
             color: Theme.text-secondary;
             font-family: Theme.font;
             font-size: Theme.text-4;
-            height: Theme.text-4 * Theme.line-height;
+            height: Theme.text-4 * Theme.line-height * 2;
+            wrap: word-wrap;
             horizontal-alignment: Theme.rtl ? right : left;
         }
 
@@ -62,10 +78,13 @@ export component OnboardingWindow inherits Window {
             horizontal-alignment: Theme.rtl ? right : left;
         }
         HorizontalLayout {
-            height: 72px;
+            height: 56px;
             spacing: Theme.space-3;
             for label[i] in root.theme-labels: Rectangle {
                 horizontal-stretch: 1;
+                // Stretch only distributes surplus; without a zero floor each card keeps
+                // its content width and the third one lands outside the window.
+                min-width: 0px;
                 border-radius: Theme.radius-lg;
                 border-width: i == root.theme-index ? 2px : Theme.border-width;
                 border-color: i == root.theme-index ? Theme.accent : Theme.border-default;
@@ -81,11 +100,19 @@ export component OnboardingWindow inherits Window {
                         horizontal-alignment: center;
                         vertical-alignment: center;
                         height: 100%;
+                        overflow: elide;
                     }
                 }
-                theme-touch := TouchArea {
+                theme-focus := FocusScope {
                     width: 100%; height: 100%;
-                    clicked => { root.theme-picked(i); }
+                    key-pressed(event) => {
+                        if Keys.is-enter(event.text) || event.text == " " { root.theme-picked(i); return accept; }
+                        reject
+                    }
+                    theme-touch := TouchArea {
+                        width: 100%; height: 100%;
+                        clicked => { root.theme-picked(i); }
+                    }
                 }
             }
         }
@@ -109,9 +136,16 @@ export component OnboardingWindow inherits Window {
                 background: colour;
                 border-width: i == root.accent-index ? 3px : 0px;
                 border-color: Theme.text-primary;
-                accent-touch := TouchArea {
+                accent-focus := FocusScope {
                     width: 100%; height: 100%;
-                    clicked => { root.accent-picked(i); }
+                    key-pressed(event) => {
+                        if Keys.is-enter(event.text) || event.text == " " { root.accent-picked(i); return accept; }
+                        reject
+                    }
+                    accent-touch := TouchArea {
+                        width: 100%; height: 100%;
+                        clicked => { root.accent-picked(i); }
+                    }
                 }
             }
         }
@@ -126,26 +160,39 @@ export component OnboardingWindow inherits Window {
             height: Theme.text-3 * Theme.line-height;
             horizontal-alignment: Theme.rtl ? right : left;
         }
-        Rectangle {
-            min-height: 92px;
+        keys-card := Rectangle {
+            min-height: 72px;
             vertical-stretch: 1;
             border-radius: Theme.radius-lg;
             background: Theme.bg-surface;
             border-width: Theme.border-width;
             border-color: Theme.border-subtle;
-            Text {
-                x: Theme.space-4;
-                y: Theme.space-4;
-                width: parent.width - Theme.space-4 * 2;
-                height: max(parent.height - Theme.space-4 * 2, Theme.text-3 * Theme.line-height);
-                text: Strings.s_onboarding_keys_body;
-                color: Theme.text-body;
-                font-family: Theme.font;
-                font-size: Theme.text-3;
-                wrap: word-wrap;
-                vertical-alignment: top;
-                horizontal-alignment: Theme.rtl ? right : left;
+            clip: true;
+            Flickable {
+                width: 100%; height: 100%;
+                // Without an explicit content-width the Flickable hands its child the layout's
+                // *preferred* (unwrapped) width, so the paragraph runs past the card and the
+                // Rectangle's clip cuts it off. Pin the width to the card and let only the
+                // height come from the layout.
+                content-width: keys-card.width;
+                content-height: shortcut-layout.preferred-height;
+                shortcut-layout := VerticalLayout {
+                    padding: Theme.space-4;
+                    Text {
+                        width: 100%;
+                        text: Strings.s_onboarding_keys_body;
+                        color: Theme.text-body;
+                        font-family: Theme.font;
+                        font-size: Theme.text-3;
+                        wrap: word-wrap;
+                        vertical-alignment: top;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+                }
             }
+        }
+
+        }
         }
 
         HorizontalLayout {
@@ -163,4 +210,6 @@ export component OnboardingWindow inherits Window {
             }
         }
     }
+
+    // TEMP EXPERIMENT: scope removed
 }

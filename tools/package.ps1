@@ -18,14 +18,9 @@ $version = (Select-String -Path (Join-Path $root "Cargo.toml") -Pattern '^versio
 if (-not $version) { $version = "0.0.0" }
 
 $dist = Join-Path $root "dist\VFM-$version"
-# Either build directory may hold the newest binary (see install.ps1).
-$exe = @(
-    (Join-Path $root "target\$Configuration\VFM.exe"),
-    (Join-Path $root "target2\$Configuration\VFM.exe")
-) | Where-Object { Test-Path $_ } |
-    Sort-Object { (Get-Item $_).LastWriteTime } -Descending |
-    Select-Object -First 1
 $libvlc = Join-Path $root "vendor\libvlc"
+$icon = Join-Path $root "assets\branding\vfm.ico"
+$embedIcon = Join-Path $root "tools\embed_icon.py"
 
 if (-not $SkipBuild) {
     Write-Host "Building $Configuration..."
@@ -33,13 +28,27 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 }
 
+# Either build directory may hold the newest binary (see install.ps1).
+$exe = @(
+    (Join-Path $root "target\$Configuration\VFM.exe"),
+    (Join-Path $root "target2\$Configuration\VFM.exe")
+) | Where-Object { Test-Path $_ } |
+    Sort-Object { (Get-Item $_).LastWriteTime } -Descending |
+    Select-Object -First 1
+
 if (-not (Test-Path $exe)) { throw "missing $exe" }
 if (-not (Test-Path $libvlc)) { throw "missing libVLC runtime in vendor\libvlc" }
+if (-not (Test-Path $icon)) { throw "missing $icon" }
+if (-not (Test-Path $embedIcon)) { throw "missing $embedIcon" }
+if (-not (Get-Command python -ErrorAction SilentlyContinue)) { throw "python is required to embed the app icon" }
 
 if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 New-Item -ItemType Directory -Path $dist | Out-Null
 
-Copy-Item $exe (Join-Path $dist "VFM.exe")
+$packedExe = Join-Path $dist "VFM.exe"
+& python $embedIcon $exe $icon --output $packedExe
+if ($LASTEXITCODE -ne 0) { throw "icon embedding failed" }
+Copy-Item $icon (Join-Path $dist "vfm.ico")
 
 # Runtime: DLLs plus the whole plugins tree, kept as separate files.
 Copy-Item (Join-Path $libvlc "*.dll") $dist -ErrorAction SilentlyContinue

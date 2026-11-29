@@ -41,11 +41,123 @@ impl Section {
             _ => Self::Home,
         }
     }
+
+    /// Inverse of [`Section::from_index`], so code that moves the section can also move the
+    /// sidebar highlight to match instead of leaving them out of step.
+    pub fn index(self) -> i32 {
+        match self {
+            Self::Home => 0,
+            Self::Videos => 1,
+            Self::Music => 2,
+            Self::Network => 3,
+            Self::Playlists => 4,
+            Self::Recent => 5,
+            Self::Pinned => 6,
+            Self::Folders => 7,
+        }
+    }
+
+    /// i18n key naming the section, for the breadcrumb.
+    pub fn i18n_key(self) -> &'static str {
+        match self {
+            Self::Home => "library.home",
+            Self::Videos => "library.videos",
+            Self::Music => "library.music",
+            Self::Network => "library.network",
+            Self::Playlists => "library.playlists",
+            Self::Recent => "library.recent",
+            Self::Pinned => "library.pinned",
+            Self::Folders => "library.folders",
+        }
+    }
+}
+
+/// Where the user has been in the library, so Back/Forward can walk that path.
+///
+/// The sidebar used to be decremented instead, which is not navigation: it ignored where the
+/// user had actually been and could not go forward again after a Back.
+#[derive(Debug, Clone, Default)]
+pub struct NavHistory {
+    steps: Vec<Section>,
+    /// Index of the shown step. Only meaningful when `steps` is non-empty.
+    pos: usize,
+}
+
+impl NavHistory {
+    pub fn new(start: Section) -> Self {
+        Self {
+            steps: vec![start],
+            pos: 0,
+        }
+    }
+
+    pub fn current(&self) -> Option<Section> {
+        self.steps.get(self.pos).copied()
+    }
+
+    /// How many steps are remembered. Used by the cap and by the tests.
+    pub fn len(&self) -> usize {
+        self.steps.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+
+    /// Show `section`. Going somewhere new drops the forward branch, exactly like a browser.
+    pub fn visit(&mut self, section: Section) {
+        if self.is_empty() {
+            *self = Self::new(section);
+            return;
+        }
+        if self.current() == Some(section) {
+            return;
+        }
+        self.steps.truncate(self.pos + 1);
+        self.steps.push(section);
+        self.pos = self.len() - 1;
+    }
+
+    pub fn can_back(&self) -> bool {
+        self.pos > 0
+    }
+
+    pub fn can_forward(&self) -> bool {
+        self.len() > 1 && self.pos + 1 < self.len()
+    }
+
+    pub fn back(&mut self) -> Option<Section> {
+        if !self.can_back() {
+            return None;
+        }
+        self.pos -= 1;
+        self.steps.get(self.pos).copied()
+    }
+
+    pub fn forward(&mut self) -> Option<Section> {
+        if !self.can_forward() {
+            return None;
+        }
+        self.pos += 1;
+        self.steps.get(self.pos).copied()
+    }
+
+    /// Cap the stack so a long browsing session cannot grow it without bound.
+    pub fn trim(&mut self, max: usize) {
+        if max == 0 || self.len() <= max {
+            return;
+        }
+        let drop = self.len() - max;
+        self.steps.drain(0..drop);
+        self.pos = self.pos.saturating_sub(drop);
+    }
 }
 
 /// State owned by the library controller.
 pub struct LibraryController {
     pub section: Section,
+    /// Sections the user has opened, for Back/Forward.
+    pub nav: NavHistory,
     pub query: String,
     pub sort: SortMode,
     pub view: ViewMode,
@@ -59,6 +171,7 @@ impl LibraryController {
     pub fn new(thumbs: ThumbnailCache) -> Self {
         Self {
             section: Section::Home,
+            nav: NavHistory::new(Section::Home),
             query: String::new(),
             sort: SortMode::NameAsc,
             view: ViewMode::List,
@@ -244,6 +357,43 @@ pub fn to_slint(entry: &LibraryEntry, thumbs: &ThumbnailCache, duration_label: S
     }
 }
 
+/// Move the library to `section`: update the controller, optionally record the step in the
+/// Back/Forward history, reload the rows and sync the sidebar highlight, breadcrumb and the
+/// network panel. Every entry point (sidebar click, Back, Forward, the `Search`/`Back`/
+/// `Forward` bindings) goes through here so the widget can never disagree with the controller.
+pub fn apply_section(
+    win: &LibraryWindow,
+    db: &LibraryStore,
+    controller: &std::sync::Mutex<LibraryController>,
+    section: Section,
+    record: bool,
+) -> Result<(), rusqlite::Error> {
+    {
+        let mut c = controller.lock().unwrap();
+        c.section = section;
+        if record {
+            c.nav.visit(section);
+            c.nav.trim(50);
+        }
+        c.reload(db)?;
+        push_rows(win, &c);
+        // Read the flags from the same lock that just changed the history, so the arrows can
+        // never disagree with where the controller actually is.
+        win.set_can_go_back(c.nav.can_back());
+        win.set_can_go_forward(c.nav.can_forward());
+    }
+    win.set_sidebar_index(section.index());
+    win.set_breadcrumb(
+        crate::i18n::translate(crate::i18n::ui_language(), section.i18n_key()).into(),
+    );
+    let network = section == Section::Network;
+    win.set_show_network_form(network);
+    if network {
+        win.set_input_mode(3);
+    }
+    Ok(())
+}
+
 pub fn push_rows(win: &LibraryWindow, controller: &LibraryController) {
     let model = VecModel::<MediaRow>::default();
     for entry in &controller.rows {
@@ -334,6 +484,95 @@ pub fn item_from_entry(entry: &LibraryEntry) -> MediaItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn section_index_round_trips() {
+        for i in 0..8 {
+            let s = Section::from_index(i);
+            assert_eq!(Section::index(s), i, "{s:?} must map back to {i}");
+            assert!(!s.i18n_key().is_empty());
+        }
+        // Anything out of range falls back to Home rather than panicking.
+        assert_eq!(Section::from_index(99).index(), 0);
+        assert_eq!(Section::from_index(-3).index(), 0);
+    }
+
+    #[test]
+    fn nav_history_walks_the_path_the_user_took() {
+        let mut h = NavHistory::new(Section::Home);
+        assert!(!h.can_back());
+        assert!(!h.can_forward());
+        h.visit(Section::Videos);
+        h.visit(Section::Music);
+        assert_eq!(h.current(), Some(Section::Music));
+        assert_eq!(h.back(), Some(Section::Videos));
+        assert_eq!(h.back(), Some(Section::Home));
+        assert_eq!(h.back(), None, "must stop at the first step");
+        assert_eq!(h.forward(), Some(Section::Videos));
+        assert_eq!(h.forward(), Some(Section::Music));
+        assert_eq!(h.forward(), None, "must stop at the newest step");
+    }
+
+    #[test]
+    fn a_new_visit_drops_the_forward_branch() {
+        let mut h = NavHistory::new(Section::Home);
+        h.visit(Section::Videos);
+        h.visit(Section::Music);
+        h.back();
+        assert!(h.can_forward());
+        h.visit(Section::Playlists);
+        assert!(
+            !h.can_forward(),
+            "branching must discard the old forward steps"
+        );
+        assert_eq!(h.current(), Some(Section::Playlists));
+        assert_eq!(h.back(), Some(Section::Videos));
+    }
+
+    #[test]
+    fn revisiting_the_same_section_is_not_a_step() {
+        let mut h = NavHistory::new(Section::Home);
+        h.visit(Section::Home);
+        assert_eq!(h.len(), 1, "the current section must not push a no-op step");
+        h.visit(Section::Recent);
+        h.visit(Section::Recent);
+        assert_eq!(
+            h.len(),
+            2,
+            "a repeat visit must not add a second Recent step"
+        );
+        assert_eq!(h.back(), Some(Section::Home));
+    }
+
+    #[test]
+    fn trimming_keeps_the_current_step_reachable() {
+        let mut h = NavHistory::new(Section::Home);
+        for s in [
+            Section::Videos,
+            Section::Music,
+            Section::Recent,
+            Section::Pinned,
+        ] {
+            h.visit(s);
+        }
+        assert_eq!(h.len(), 5);
+        h.back();
+        h.back();
+        assert_eq!(h.current(), Some(Section::Music));
+        h.trim(3);
+        assert_eq!(h.len(), 3, "the two oldest steps must go");
+        assert_eq!(
+            h.current(),
+            Some(Section::Music),
+            "trim must not move the user"
+        );
+        // forward() itself moves the user, so the expectation follows the move.
+        assert_eq!(h.forward(), Some(Section::Recent));
+        assert_eq!(h.current(), Some(Section::Recent));
+        h.trim(0);
+        assert_eq!(h.len(), 3, "a zero cap must not wipe the history");
+        assert_eq!(h.current(), Some(Section::Recent));
+    }
 
     #[test]
     fn section_indices_map_to_sections() {

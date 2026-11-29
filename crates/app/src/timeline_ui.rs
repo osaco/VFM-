@@ -368,6 +368,7 @@ mod tests {
                     bitrate: 192_000,
                 },
             ],
+            subtitles: Vec::new(),
         };
         let rows = metadata_rows(&MediaMetadata::default(), &tracks, Language::En);
         assert_eq!(rows[0].value.as_str(), "1920×1080 · 23.98 fps · 4500 kb/s");

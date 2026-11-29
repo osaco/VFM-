@@ -65,23 +65,30 @@ export component CustomizeWindow inherits Window {
     callback import-profile();
     callback dismissed();
 
-    VerticalLayout {
-        padding: Theme.space-5;
-        spacing: Theme.space-3;
+    // Absolute positioning instead of a root VerticalLayout: a stretched layout child
+    // computing its height from the layout's own size is deprecated in Slint 1.19 (and
+    // panics at runtime), while stretch alone left the bottom of the window empty and
+    // the lists clipping mid-row whenever the window opened taller than preferred.
+    Text {
+        x: Theme.space-5;
+        y: Theme.space-5;
+        width: parent.width - 2 * Theme.space-5;
+        height: Theme.text-6 * Theme.line-height;
+        text: root.heading;
+        color: Theme.text-primary;
+        font-family: Theme.font;
+        font-size: Theme.text-6;
+        font-weight: 600;
+        horizontal-alignment: Theme.rtl ? right : left;
+    }
 
-        Text {
-            text: root.heading;
-            color: Theme.text-primary;
-            font-family: Theme.font;
-            font-size: Theme.text-6;
-            font-weight: 600;
-            height: Theme.text-6 * Theme.line-height;
-            horizontal-alignment: Theme.rtl ? right : left;
-        }
-
-        HorizontalLayout {
-            spacing: Theme.space-4;
-            vertical-stretch: 1;
+    HorizontalLayout {
+        x: Theme.space-5;
+        y: Theme.space-5 + Theme.text-6 * Theme.line-height + Theme.space-3;
+        width: parent.width - 2 * Theme.space-5;
+        height: parent.height - 2 * Theme.space-5 - Theme.text-6 * Theme.line-height
+            - Theme.control-height-lg - 2 * Theme.space-3;
+        spacing: Theme.space-4;
 
             // ---- palette ----
             Rectangle {
@@ -122,6 +129,7 @@ export component CustomizeWindow inherits Window {
                                     font-size: Theme.text-2;
                                     vertical-alignment: center;
                                     horizontal-alignment: Theme.rtl ? right : left;
+                                    overflow: elide;
                                 }
                                 add-touch := TouchArea {
                                     width: 100%; height: 100%;
@@ -158,15 +166,15 @@ export component CustomizeWindow inherits Window {
                         border-color: Theme.border-subtle;
                         // leading
                         Rectangle {
-                            x: Theme.space-3;
+                            x: Theme.rtl ? parent.width - self.width - Theme.space-3 : Theme.space-3;
                             y: Theme.space-3;
-                            width: parent.width / 3 - Theme.space-4;
+                            width: max(0px, parent.width / 3 - 2 * Theme.space-3);
                             height: 30px;
                             border-radius: Theme.radius-sm;
                             background: Theme.bg-control;
                             Text {
                                 width: 100%; height: 100%;
-                                text: root.zone-summary[0];
+                                text: root.zone-summary[Theme.rtl ? 2 : 0];
                                 color: Theme.text-body;
                                 font-family: Theme.font;
                                 font-size: Theme.text-2;
@@ -194,15 +202,15 @@ export component CustomizeWindow inherits Window {
                             }
                         }
                         Rectangle {
-                            x: parent.width - self.width - Theme.space-3;
+                            x: Theme.rtl ? Theme.space-3 : parent.width - self.width - Theme.space-3;
                             y: Theme.space-3;
-                            width: parent.width / 3 - Theme.space-4;
+                            width: max(0px, parent.width / 3 - 2 * Theme.space-3);
                             height: 30px;
                             border-radius: Theme.radius-sm;
                             background: Theme.bg-control;
                             Text {
                                 width: 100%; height: 100%;
-                                text: root.zone-summary[2];
+                                text: root.zone-summary[Theme.rtl ? 0 : 2];
                                 color: Theme.text-body;
                                 font-family: Theme.font;
                                 font-size: Theme.text-2;
@@ -212,7 +220,7 @@ export component CustomizeWindow inherits Window {
                             }
                         }
                         Text {
-                            x: Theme.space-3;
+                            x: Theme.rtl ? parent.width - self.width - Theme.space-3 : Theme.space-3;
                             y: 46px;
                             width: parent.width - Theme.space-6;
                             height: parent.height - 52px;
@@ -237,9 +245,12 @@ export component CustomizeWindow inherits Window {
                                 height: 34px;
                                 border-radius: Theme.radius-sm;
                                 background: row-touch.has-hover ? Theme.bg-surface : transparent;
+                                row-touch := TouchArea {
+                                    width: 100%; height: 100%;
+                                }
                                 Text {
-                                    x: Theme.space-2;
-                                    width: parent.width - 150px;
+                                    x: Theme.rtl ? parent.width - self.width - Theme.space-2 : Theme.space-2;
+                                    width: max(0px, parent.width - 188px);
                                     height: 100%;
                                     text: row.label;
                                     color: Theme.text-primary;
@@ -247,9 +258,10 @@ export component CustomizeWindow inherits Window {
                                     font-size: Theme.text-2;
                                     vertical-alignment: center;
                                     horizontal-alignment: Theme.rtl ? right : left;
+                                    overflow: elide;
                                 }
                                 Text {
-                                    x: parent.width - 132px;
+                                    x: Theme.rtl ? 132px : max(0px, parent.width - 172px);
                                     width: 40px;
                                     height: 100%;
                                     text: root.zones[row.zone];
@@ -257,9 +269,11 @@ export component CustomizeWindow inherits Window {
                                     font-family: Theme.font;
                                     font-size: Theme.text-1;
                                     vertical-alignment: center;
+                                    horizontal-alignment: center;
+                                    overflow: elide;
                                 }
                                 Text {
-                                    x: parent.width - 92px;
+                                    x: Theme.rtl ? 92px : max(0px, parent.width - 118px);
                                     width: 26px;
                                     height: 100%;
                                     text: root.up-label;
@@ -270,12 +284,12 @@ export component CustomizeWindow inherits Window {
                                     horizontal-alignment: center;
                                 }
                                 up-touch := TouchArea {
-                                    x: parent.width - 92px;
+                                    x: Theme.rtl ? 92px : max(0px, parent.width - 118px);
                                     width: 26px; height: 100%;
                                     clicked => { root.move-up(row.id); }
                                 }
                                 Text {
-                                    x: parent.width - 62px;
+                                    x: Theme.rtl ? 62px : max(0px, parent.width - 88px);
                                     width: 26px;
                                     height: 100%;
                                     text: root.down-label;
@@ -286,12 +300,12 @@ export component CustomizeWindow inherits Window {
                                     horizontal-alignment: center;
                                 }
                                 down-touch := TouchArea {
-                                    x: parent.width - 62px;
+                                    x: Theme.rtl ? 62px : max(0px, parent.width - 88px);
                                     width: 26px; height: 100%;
                                     clicked => { root.move-down(row.id); }
                                 }
                                 Text {
-                                    x: parent.width - 32px;
+                                    x: Theme.rtl ? 32px : max(0px, parent.width - 56px);
                                     width: 24px;
                                     height: 100%;
                                     text: root.remove-label;
@@ -302,12 +316,9 @@ export component CustomizeWindow inherits Window {
                                     horizontal-alignment: center;
                                 }
                                 remove-touch := TouchArea {
-                                    x: parent.width - 32px;
+                                    x: Theme.rtl ? 32px : max(0px, parent.width - 56px);
                                     width: 24px; height: 100%;
                                     clicked => { root.remove(row.id); }
-                                }
-                                row-touch := TouchArea {
-                                    width: 100%; height: 100%;
                                 }
                             }
                         }
@@ -380,10 +391,13 @@ export component CustomizeWindow inherits Window {
             }
         }
 
-        HorizontalLayout {
-            height: Theme.control-height-lg;
-            spacing: Theme.space-2;
-            alignment: Theme.rtl ? LayoutAlignment.start : LayoutAlignment.end;
+    HorizontalLayout {
+        x: Theme.space-5;
+        y: parent.height - Theme.space-5 - Theme.control-height-lg;
+        width: parent.width - 2 * Theme.space-5;
+        height: Theme.control-height-lg;
+        spacing: Theme.space-2;
+        alignment: Theme.rtl ? LayoutAlignment.start : LayoutAlignment.end;
             Text {
                 text: root.status;
                 color: root.status-error ? Theme.danger : Theme.text-secondary;
@@ -400,5 +414,4 @@ export component CustomizeWindow inherits Window {
                 clicked => { root.dismissed(); }
             }
         }
-    }
 }

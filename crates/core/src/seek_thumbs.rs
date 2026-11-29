@@ -29,13 +29,18 @@ pub fn encode_rgba_png(
 }
 
 /// Bucket a hover position into a time key so nearby hovers reuse one frame.
+///
+/// The returned time is the *centre* of the bucket, not its start, so the grabbed frame is
+/// never more than half a bucket away from the timecode the preview card prints next to it.
 pub fn bucket_position(position: f32, duration_ms: i64, buckets: u32) -> i64 {
     if duration_ms <= 0 || buckets == 0 {
         return 0;
     }
     let buckets = buckets as f64;
     let p = (position as f64).clamp(0.0, 1.0);
-    ((p * buckets).floor() as i64).clamp(0, buckets as i64 - 1) * (duration_ms / buckets as i64)
+    let index = (p * buckets).floor().clamp(0.0, buckets - 1.0);
+    let centre = (index + 0.5) * (duration_ms as f64 / buckets);
+    (centre.round() as i64).clamp(0, duration_ms - 1)
 }
 
 /// Bounded FIFO/LRU-ish cache of grabbed thumbnail files keyed by (media path, time bucket).
@@ -153,13 +158,41 @@ mod tests {
 
     #[test]
     fn buckets_are_bounded_and_repeatable() {
-        assert_eq!(bucket_position(0.0, 120_000, 10), 0);
-        assert_eq!(bucket_position(1.0, 120_000, 10), 108_000);
+        assert_eq!(bucket_position(0.0, 120_000, 10), 6_000);
+        assert_eq!(bucket_position(1.0, 120_000, 10), 114_000);
         assert_eq!(
             bucket_position(0.55, 120_000, 10),
             bucket_position(0.54, 120_000, 10)
         );
         assert_eq!(bucket_position(0.5, 0, 10), 0);
+        assert_eq!(bucket_position(0.5, 120_000, 0), 0);
+    }
+
+    #[test]
+    fn a_bucket_never_points_past_the_end_of_the_media() {
+        // 1 ms of media with 32 buckets: integer division used to make every bucket 0.
+        assert_eq!(bucket_position(1.0, 1, 32), 0);
+        for b in [1u32, 2, 7, 32, 900] {
+            let t = bucket_position(1.0, 35_000, b);
+            assert!((0..35_000).contains(&t), "bucket {b} -> {t}");
+        }
+    }
+
+    #[test]
+    fn the_bucket_time_stays_within_half_a_bucket_of_the_hover() {
+        // The card prints the hover time, so the frame must not be a whole bucket behind it.
+        let duration = 35_000i64;
+        let buckets = 32u32;
+        let half = duration / buckets as i64 / 2 + 1;
+        for i in 0..40 {
+            let p = i as f32 / 39.0;
+            let hover = (p * duration as f32) as i64;
+            let bucket = bucket_position(p, duration, buckets);
+            assert!(
+                (hover - bucket).abs() <= half + 1,
+                "p={p} hover={hover} bucket={bucket}"
+            );
+        }
     }
 
     #[test]

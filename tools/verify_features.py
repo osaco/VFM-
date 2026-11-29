@@ -22,6 +22,7 @@ import ctypes
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from ctypes import wintypes
 
@@ -36,7 +37,9 @@ gdi32 = pw.gdi32
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 EXE = os.environ.get("VFM_EXE", os.path.join(ROOT, "target", "release", "VFM.exe"))
-DATA_DIR = os.environ.get("VFM_DATA_DIR", r"D:\vfm-data")
+PROFILE_ROOT = os.environ.get("VFM_DATA_DIR")
+RUN_DIR = None
+PROFILE_COUNTER = 0
 PLAYER_TITLES = ("Vedio for me", "فيديو من أجلي")
 LIBRARY_TITLES = ("Library", "المكتبة")
 
@@ -227,13 +230,32 @@ def largest_blob(
     )
 
 
+def run_dir() -> str:
+    global RUN_DIR
+    if RUN_DIR is None:
+        RUN_DIR = tempfile.TemporaryDirectory(prefix="vfm-verify-")
+    return RUN_DIR.name
+
+
+def fresh_profile() -> str:
+    global PROFILE_COUNTER
+    if PROFILE_ROOT:
+        return PROFILE_ROOT
+    PROFILE_COUNTER += 1
+    path = os.path.join(run_dir(), f"launch-{PROFILE_COUNTER:02d}")
+    os.makedirs(path)
+    with open(os.path.join(path, "settings.toml"), "w", encoding="utf-8") as fh:
+        fh.write('theme = "dark"\nvolume = 80\nonboarding_done = true\n')
+    return path
+
+
 def launch(args: list[str], env_overrides: dict | None = None) -> subprocess.Popen:
     env = dict(os.environ)
     env.setdefault("LIBVLC_PATH", os.path.join(ROOT, "vendor", "libvlc"))
     if env_overrides:
         env.update(env_overrides)
     return subprocess.Popen(
-        [EXE, "--no-single-instance", "--data-dir", DATA_DIR] + args,
+        [EXE, "--no-single-instance", "--data-dir", fresh_profile()] + args,
         env=env,
         cwd=os.path.dirname(EXE) or None,
         stdout=subprocess.DEVNULL,
@@ -344,25 +366,54 @@ def frame_delta(a: bytes, b: bytes, step: int = 16) -> float:
 WM_KEYDOWN = 0x0100
 WM_KEYUP = 0x0101
 VK_SPACE = 0x20
+VK_LEFT, VK_UP, VK_RIGHT, VK_DOWN = 0x25, 0x26, 0x27, 0x28
+VK_HOME, VK_END = 0x24, 0x23
+VK_DELETE, VK_INSERT = 0x2E, 0x2D
+VK_PRIOR, VK_NEXT = 0x21, 0x22
+
+ExtendedKeys = {VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_HOME, VK_END,
+                VK_DELETE, VK_INSERT, VK_PRIOR, VK_NEXT}
+
+
+def _lparam(vk: int, keyup: bool) -> int:
+    """A WM_KEYDOWN/WM_KEYUP lParam whose scancode really matches `vk`.
+
+    Slint's win32 backend resolves the character from the scan code, so a hardcoded
+    dummy scan code would make every posted letter arrive as the same key. Arrow keys
+    and friends need the extended bit set on top of their scan code.
+    """
+    scan = user32.MapVirtualKeyW(vk, 0)  # MAPVK_VK_TO_VSC
+    lp = 1 | (scan << 16)
+    if vk in ExtendedKeys:
+        lp |= 0x0100_0000
+    if keyup:
+        lp |= 0xC000_0000
+    return lp
 
 
 def tap(hwnd: int, vk: int, global_input: bool) -> None:
     """Press and release `vk`.
 
     Two delivery paths, because a background process cannot always become foreground:
-      * `global_input=False` posts WM_KEYDOWN/WM_KEYUP straight to the window;
-      * `global_input=True` injects real keyboard input into the focused window.
+      * `global_input=True` injects real keyboard input into the focused window;
+      * `global_input=False` posts WM_KEYDOWN/WM_KEYUP straight to the window.
     """
     if global_input:
-        force_foreground(hwnd)
-        time.sleep(0.2)
+        # Injected input lands in whatever window owns focus. Retrying the foreground
+        # promotion and only firing once the player really owns it keeps a stray
+        # terminal focus grab from silently swallowing a check's keystrokes.
+        for _ in range(4):
+            force_foreground(hwnd)
+            time.sleep(0.15)
+            if user32.GetForegroundWindow() == hwnd:
+                break
         user32.keybd_event(vk, 0, 0, 0)
         time.sleep(0.06)
         user32.keybd_event(vk, 0, 2, 0)  # KEYEVENTF_KEYUP
     else:
-        user32.PostMessageW(hwnd, WM_KEYDOWN, vk, 0x001E0001)
+        user32.PostMessageW(hwnd, WM_KEYDOWN, vk, _lparam(vk, False))
         time.sleep(0.06)
-        user32.PostMessageW(hwnd, WM_KEYUP, vk, 0xC01E0001)
+        user32.PostMessageW(hwnd, WM_KEYUP, vk, _lparam(vk, True))
 
 
 def is_moving(hwnd: int, settle: float = 2.6, gap: float = 0.8):
@@ -400,53 +451,458 @@ def check_playback_control() -> None:
             return
         record("decoding frames", bool(moving), f"{delta * 100:.2f}% of pixels changed")
 
-        # Try the direct message first, then real input: whichever actually pauses wins.
-        paused, used = False, "none"
-        for label, global_input in (("post", False), ("input", True)):
-            tap(hwnd, VK_SPACE, global_input)
-            still_moving, paused_delta = is_moving(hwnd)
-            if still_moving is None:
-                continue
-            if not still_moving:
-                paused, used = True, label
-                break
-            # A wrong path would have left it playing; a right path that resumed it needs
-            # one more press rather than a different channel.
-            if paused_delta < 0.02:
-                paused, used = True, label
-                break
+        g1, g2, used = pause_verified_with_path(hwnd)
+        paused = g1 is not None
         record(
             "space pauses",
             paused,
-            f"{'paused via ' + used if paused else 'still playing after both paths'}",
+            f"paused via {used}" if paused else "still playing after both paths",
         )
         if not paused:
             return
 
-        tap(hwnd, VK_SPACE, used == "input")
-        resumed, resumed_delta = is_moving(hwnd)
-        if resumed is None:
-            record("space resumes", False, "PrintWindow returned nothing")
-            return
-        record("space resumes", bool(resumed), f"{resumed_delta * 100:.2f}% of pixels changed")
+        resumed = False
+        resumed_delta = 0.0
+        paths = (("input", True), ("post", False)) if used == "post" else (("post", False), ("input", True))
+        for label, global_input in paths:
+            tap(hwnd, VK_SPACE, global_input)
+            resumed_delta, _ = watch(hwnd, g2[2], deadline=4.0, gap=0.6)
+            if resumed_delta > 0.002:
+                resumed = True
+                used = label
+                break
+        record("space resumes", resumed, f"{resumed_delta * 100:.2f}% of pixels changed")
     finally:
         stop(process)
 
 
+# ---------------------------------------------------------------- release checks
+WM_CLOSE = 0x0010
+VK_M, VK_F, VK_Q, VK_V, VK_ESC = 0x4D, 0x46, 0x51, 0x56, 0x1B
+VK_OEM_4, VK_OEM_6, VK_OEM_PLUS = 0xDB, 0xDD, 0xBB
+MEDIA = os.path.join(ROOT, "testdata", "1080p60.mp4")
+
+
+def monitor_size(hwnd: int) -> tuple[int, int] | None:
+    """Size of the monitor `hwnd` sits on, without assuming a single head."""
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+    MONITOR_DEFAULTTONEAREST = 2
+    hmon = user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)
+    if not hmon:
+        return None
+    mi = MONITORINFO()
+    mi.cbSize = ctypes.sizeof(MONITORINFO)
+    if not user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+        return None
+    return mi.rcMonitor.right - mi.rcMonitor.left, mi.rcMonitor.bottom - mi.rcMonitor.top
+
+
+def window_size(hwnd: int) -> tuple[int, int]:
+    rect = wintypes.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    return rect.right - rect.left, rect.bottom - rect.top
+
+
+def open_player(extra: list[str] | None = None):
+    """Launch on the shared clip and wait for the player window."""
+    process = launch([MEDIA] + (extra or []))
+    win, elapsed = wait_for(process.pid, PLAYER_TITLES, 60, min_w=500)
+    if win is None:
+        return process, None, elapsed
+    force_foreground(win["hwnd"])
+    time.sleep(3.5)
+    return process, win, elapsed
+
+
+def watch(hwnd: int, base: bytes, deadline: float = 4.0, gap: float = 1.2):
+    """Wait for the picture to move away from `base`, regrabbing until `deadline`.
+
+    A paused-seek repaint and an OSD draw can lag behind the key by a couple of seconds
+    while the capture pipeline runs; a key that did nothing stays flat for good.
+    """
+    end = time.time() + deadline
+    delta = 0.0
+    last = None
+    while time.time() < end:
+        time.sleep(gap)
+        last = raw_grab(hwnd)
+        if last is None:
+            return 0.0, None
+        delta = frame_delta(base, last[2])
+        if delta > 0.002:
+            return delta, last
+    return delta, last
+
+
+def stable_frame(hwnd: int, wait: float = 1.2, gap: float = 0.5):
+    time.sleep(wait)
+    first = raw_grab(hwnd)
+    if first is None:
+        return None, None
+    previous = first
+    for _ in range(2):
+        time.sleep(gap)
+        current = raw_grab(hwnd)
+        if current is None or frame_delta(previous[2], current[2]) >= 0.002:
+            return None, None
+        previous = current
+    return first, previous
+
+
+def pause_verified_with_path(hwnd: int, tries: int = 4):
+    for attempt in range(tries):
+        global_input = attempt >= 2
+        tap(hwnd, VK_SPACE, global_input)
+        g1, g2 = stable_frame(hwnd)
+        if g1 is not None:
+            return g1, g2, "input" if global_input else "post"
+    return None, None, "none"
+
+
+def pause_verified(hwnd: int, tries: int = 4):
+    g1, g2, _ = pause_verified_with_path(hwnd, tries)
+    return g1, g2
+
+
+def check_seek() -> None:
+    """Seeking must move the picture while paused, and pausing must hold it still."""
+    if not os.path.exists(MEDIA):
+        record("seek forward", False, "1080p60.mp4 missing")
+        return
+    process, win, _ = open_player()
+    if win is None:
+        record("seek forward", False, "no player window")
+        return
+    try:
+        hwnd = win["hwnd"]
+        g1, g2 = pause_verified(hwnd)
+        if g1 is None:
+            record("pause holds frame", False, "picture never froze after retries")
+            return
+        hold = frame_delta(g1[2], g2[2])
+        record("pause holds frame", hold < 0.002, f"{hold * 100:.3f}% changed while paused")
+
+        for _ in range(3):
+            tap(hwnd, VK_RIGHT, False)
+            time.sleep(0.45)
+        moved, _ = watch(hwnd, g2[2])
+        record("seek forward", moved > 0.01, f"{moved * 100:.2f}% of the frame changed")
+
+        back = raw_grab(hwnd)
+        for _ in range(3):
+            tap(hwnd, VK_LEFT, False)
+            time.sleep(0.45)
+        delta, _ = watch(hwnd, back[2])
+        record("seek back", delta > 0.01, f"{delta * 100:.2f}% of the frame changed")
+    finally:
+        stop(process)
+
+
+def check_overlay_feedback() -> None:
+    """Volume, mute and speed must each draw visible confirmation while the picture holds."""
+    if not os.path.exists(MEDIA):
+        record("volume feedback", False, "1080p60.mp4 missing")
+        return
+    process, win, _ = open_player()
+    if win is None:
+        record("volume feedback", False, "no player window")
+        return
+    try:
+        hwnd = win["hwnd"]
+        g1, _ = pause_verified(hwnd)   # freeze the picture so only the OSD can change pixels
+        if g1 is None:
+            record("volume OSD", False, "picture never froze for the OSD checks")
+            return
+
+        def reacts(label: str, vk: int, presses: int = 2) -> None:
+            # Let the previous confirmation disappear so the baseline contains no OSD.
+            force_foreground(hwnd)
+            time.sleep(1.05)
+            base = raw_grab(hwnd)
+            if base is None:
+                record(label, False, "capture failed")
+                return
+            delta = 0.0
+            # PrintWindow can take long enough to miss a 900 ms OSD. Sample immediately
+            # after each press, then retry only when every capture stayed flat.
+            for attempt in range(3):
+                for _ in range(presses if attempt == 0 else 1):
+                    tap(hwnd, vk, False)
+                    time.sleep(0.1)
+                for wait in (0.16, 0.16, 0.18, 0.18):
+                    time.sleep(wait)
+                    shown = raw_grab(hwnd)
+                    if shown is None:
+                        record(label, False, "capture failed")
+                        return
+                    delta = max(delta, frame_delta(base[2], shown[2]))
+                if delta > 0.0004:
+                    break
+            record(label, delta > 0.0004, f"{delta * 100:.3f}% changed after key")
+
+        reacts("volume OSD", VK_UP)
+        reacts("mute OSD", VK_M, presses=1)
+        reacts("speed OSD", VK_OEM_6)
+        reacts("mute clears", VK_M, presses=1)
+    finally:
+        stop(process)
+
+
+def check_fullscreen() -> None:
+    """F must fill the monitor; F again must restore the window."""
+    if not os.path.exists(MEDIA):
+        record("fullscreen fills", False, "1080p60.mp4 missing")
+        return
+    process, win, _ = open_player()
+    if win is None:
+        record("fullscreen fills", False, "no player window")
+        return
+    try:
+        hwnd = win["hwnd"]
+        mon = monitor_size(hwnd)
+        if mon is None:
+            record("fullscreen fills", False, "monitor probe failed")
+            return
+        windowed = window_size(hwnd)
+        tap(hwnd, VK_F, False)
+        time.sleep(2.5)
+        full = window_size(hwnd)
+        record(
+            "fullscreen fills",
+            full == mon,
+            f"{windowed[0]}x{windowed[1]} -> {full[0]}x{full[1]} (monitor {mon[0]}x{mon[1]})",
+        )
+        tap(hwnd, VK_F, False)
+        time.sleep(2.0)
+        restored = window_size(hwnd)
+        record(
+            "fullscreen restores",
+            restored != mon and restored[0] > 0,
+            f"back to {restored[0]}x{restored[1]}",
+        )
+    finally:
+        stop(process)
+
+
+def make_srt() -> str:
+    path = os.path.join(run_dir(), "release-cue.srt")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("1\n00:00:00,000 --> 00:00:59,000\nRELEASE SUBTITLE CUE\n\n")
+    return path
+
+
+def check_subtitles() -> None:
+    """An external sidecar must reach the screen and V must toggle it off and on."""
+    if not os.path.exists(MEDIA):
+        record("subtitles render", False, "1080p60.mp4 missing")
+        return
+    srt = make_srt()
+    process, win, _ = open_player(["--subtitle", srt])
+    if win is None:
+        record("subtitles render", False, "no player window")
+        return
+    try:
+        hwnd = win["hwnd"]
+        g1, with_subs = pause_verified(hwnd)
+        if with_subs is None:
+            record("subtitles render", False, "capture failed")
+            return
+        w, h, px = with_subs
+        # The cue sits in the lower third; count bright pixels there.
+        bright = 0
+        for y in range(int(h * 0.72), int(h * 0.95), 2):
+            row = y * w * 4
+            for x in range(0, w, 2):
+                i = row + x * 4
+                if px[i] > 200 and px[i + 1] > 200 and px[i + 2] > 200:
+                    bright += 1
+        record("subtitles render", bright > 200, f"{bright} bright pixels in the lower third")
+
+        tap(hwnd, VK_V, False)
+        time.sleep(1.4)
+        hidden = raw_grab(hwnd)
+        if hidden is None:
+            record("subtitles toggle", False, "capture failed")
+            return
+        delta = frame_delta(with_subs[2], hidden[2])
+        record("subtitles toggle", delta > 0.0004, f"{delta * 100:.3f}% changed after V")
+    finally:
+        stop(process)
+
+
+def check_bad_media() -> None:
+    """Corrupt and unsupported input must not crash or hang the app."""
+    junk = os.path.join(run_dir(), "corrupt-release.mp4")
+    with open(junk, "wb") as fh:
+        fh.write(b"\x00\x01\x02not a video" * 4096)
+    odd = os.path.join(run_dir(), "unsupported-release.xyz")
+    with open(odd, "wb") as fh:
+        fh.write(b"nothing plays this")
+
+    for label, path in (("corrupt file", junk), ("unsupported file", odd)):
+        process = launch([path])
+        try:
+            win, _ = wait_for(process.pid, PLAYER_TITLES + LIBRARY_TITLES, 45, min_w=400)
+            alive = process.poll() is None
+            time.sleep(2.0)
+            survived = process.poll() is None
+            record(label, win is not None and alive and survived,
+                   f"window={'yes' if win else 'no'} alive={'yes' if survived else 'no'}")
+        finally:
+            stop(process)
+
+
+def check_queue_panel() -> None:
+    """Q must open the queue panel while playback is paused."""
+    if not os.path.exists(MEDIA):
+        record("queue panel", False, "1080p60.mp4 missing")
+        return
+    process, win, _ = open_player()
+    if win is None:
+        record("queue panel", False, "no player window")
+        return
+    try:
+        hwnd = win["hwnd"]
+        g1, _ = pause_verified(hwnd)
+        if g1 is None:
+            record("queue panel", False, "picture never froze for the queue check")
+            return
+        base = g1
+        tap(hwnd, VK_Q, False)
+        time.sleep(1.0)
+        opened = raw_grab(hwnd)
+        if opened is None:
+            record("queue panel", False, "capture failed")
+            return
+        delta = frame_delta(base[2], opened[2])
+        record("queue panel", delta > 0.002, f"{delta * 100:.2f}% changed after Q")
+    finally:
+        stop(process)
+
+
+def check_settings_persistence() -> None:
+    """Settings must survive a quit and be re-read on the next launch."""
+    profile = os.path.join(run_dir(), "settings-profile")
+    os.makedirs(profile, exist_ok=True)
+
+    env = dict(os.environ)
+    env.setdefault("LIBVLC_PATH", os.path.join(ROOT, "vendor", "libvlc"))
+    cmd = [EXE, "--no-single-instance", "--data-dir", profile, "--settings"]
+
+    process = subprocess.Popen(cmd, env=env, cwd=os.path.dirname(EXE) or None,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        win, _ = wait_for(process.pid, ("Settings",), 45, min_w=400)
+        if win is None:
+            record("settings window", False, "no settings window")
+            return
+        record("settings window", True, f"{win['w']}x{win['h']}")
+        user32.PostMessageW(win["hwnd"], WM_CLOSE, 0, 0)
+        time.sleep(2.5)
+    finally:
+        stop(process)
+
+    settings_path = os.path.join(profile, "settings.toml")
+    exists = os.path.exists(settings_path)
+    record("settings saved", exists, settings_path if exists else "settings.toml not written")
+    if not exists:
+        return
+
+    text = open(settings_path, encoding="utf-8").read()
+    record("settings has defaults", "theme" in text and "language" in text,
+           f"{len(text)} bytes")
+
+    # Flip the theme on disk; the next launch has to honour it.
+    edited = text.replace('theme = "dark"', 'theme = "light"')
+    if edited == text:
+        edited = text.replace('theme = "light"', 'theme = "dark"')
+    open(settings_path, "w", encoding="utf-8").write(edited)
+    wanted = "light" if 'theme = "light"' in edited else "dark"
+
+    process = subprocess.Popen(cmd, env=env, cwd=os.path.dirname(EXE) or None,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        win, _ = wait_for(process.pid, ("Settings",), 45, min_w=400)
+        if win is None:
+            record("settings reloaded", False, "no settings window on second launch")
+            return
+        # A window can exist before its first paint completes; a flat all-white capture
+        # is that gap, so settle and grab again once before judging the theme.
+        time.sleep(2.0)
+        mean = None
+        for attempt in range(2):
+            grabbed = raw_grab(win["hwnd"])
+            if grabbed is None:
+                record("settings reloaded", False, "capture failed")
+                return
+            w, h, px = grabbed
+            # Sample the background field away from any control.
+            samples = []
+            for y in range(int(h * 0.3), int(h * 0.7), 37):
+                for x in range(int(w * 0.55), int(w * 0.9), 41):
+                    i = (y * w + x) * 4
+                    samples.append((px[i], px[i + 1], px[i + 2]))
+            if not samples:
+                record("settings reloaded", False, "no samples")
+                return
+            mean = sum(sum(s) / 3 for s in samples) / len(samples)
+            if (mean > 128) == (wanted == "light"):
+                break
+            time.sleep(1.5)
+        ok = mean > 128 if wanted == "light" else mean < 128
+        record("settings reloaded", ok, f"theme={wanted}, mean luminance {mean:.0f}")
+    finally:
+        stop(process)
+
+
+def check_restart() -> None:
+    """Two launches in a row must both come up cleanly."""
+    ok = 0
+    for i in range(2):
+        process = launch([MEDIA])
+        try:
+            win, _ = wait_for(process.pid, PLAYER_TITLES, 45, min_w=500)
+            if win is not None:
+                grabbed = raw_grab(win["hwnd"])
+                if grabbed is not None:
+                    ok += 1
+        finally:
+            stop(process)
+    record("restart stable", ok == 2, f"{ok}/2 launches painted a window")
+
+
 def main() -> int:
+    global RUN_DIR
     pw.dpi_aware()
-    print(f"binary: {EXE}\nprofile: {DATA_DIR}\n")
+    profile = PROFILE_ROOT or "fresh temporary profile per launch"
+    print(f"binary: {EXE}\nprofile: {profile}\n")
 
     if not os.path.exists(EXE):
         print(f"binary not found: {EXE}")
         return 2
 
-    # Warm the disk cache with the playback checks first: a cold first launch spends most of
-    # its time faulting the exe and libVLC in, which says nothing about real startup.
-    for relative, src_w, src_h in CLIPS:
-        check_geometry(relative, src_w, src_h)
-    check_playback_control()
-    check_startup()
+    try:
+        # Warm the disk cache with the playback checks first: a cold first launch spends most of
+        # its time faulting the exe and libVLC in, which says nothing about real startup.
+        for relative, src_w, src_h in CLIPS:
+            check_geometry(relative, src_w, src_h)
+        check_playback_control()
+        check_startup()
+        check_seek()
+        check_overlay_feedback()
+        check_fullscreen()
+        check_subtitles()
+        check_queue_panel()
+        check_bad_media()
+        check_settings_persistence()
+        check_restart()
+    finally:
+        if RUN_DIR is not None:
+            RUN_DIR.cleanup()
+            RUN_DIR = None
 
     failed = [name for name, ok, _ in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} checks passed")

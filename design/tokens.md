@@ -103,6 +103,10 @@ derived from the 4px spacing grid above and the Figma control-bar proportions.
 | `tab.min-width` | `96px` | Tab strip cells |
 | `scrollbar.width` | `8px` | Vertical scrollbar track |
 | `thumbnail.width` | `132px` | Card / grid thumbnails |
+| `preview.width` | `132px` | Seek hover-preview card — same width as the thumbnail it shows |
+| `preview.time-height` | `22px` | Timecode row inside the seek hover-preview card |
+| `preview.min-width` | `72px` | Seek hover-preview card when no frame is available yet |
+| `preview.gap` | `2px` | Gap between the preview frame and its timecode row |
 | `thumbnail.height` | `74px` | Card / grid thumbnails |
 
 ## Elevation

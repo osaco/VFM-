@@ -4,7 +4,7 @@
 
 import { Theme } from "theme.slint";
 import { Strings } from "strings.slint";
-import { VfmButton, VfmDropdown, VfmSlider, VfmToggle } from "components.slint";
+import { Keys, VfmButton, VfmDropdown, VfmIconButton, VfmScrollBar, VfmSlider, VfmToggle } from "components.slint";
 
 export struct PresetRow {
     name: string,
@@ -27,6 +27,14 @@ export struct MetadataRow {
     value: string,
 }
 
+/// One equalizer band: fixed centre frequency name plus the 0..1 slider position and its
+/// human-readable dB label.
+export struct EqBandRow {
+    name: string,
+    value: float,
+    label: string,
+}
+
 /// One serialisable snapshot of every adjustment. Rust pushes this struct so a single
 /// property update can refresh the whole panel after a preset is applied.
 export struct SidebarState {
@@ -41,7 +49,6 @@ export struct SidebarState {
     preset-scope-label: string,
     subtitle-font-name: string,
     subtitle-language-name: string,
-    audio-filters-label: string,
     subtitle-delay: float,
     subtitle-size: float,
     subtitle-position: float,
@@ -52,10 +59,20 @@ export struct SidebarState {
     subtitle-outline-label: string,
     subtitle-relative: bool,
     subtitle-timeline: bool,
+    subtitle-track-index: int,
+    subtitle-language-index: int,
+    subtitle-font-index: int,
+    subtitle-color-index: int,
+    subtitle-outline-color-index: int,
+    subtitle-speed: float,
+    subtitle-duration: float,
+    subtitle-speed-label: string,
+    subtitle-duration-label: string,
+    subtitle-format-label: string,
     audio-delay: float,
     audio-delay-label: string,
-    audio-normalize: bool,
-    audio-surround: bool,
+    eq-preamp: float,
+    eq-preamp-label: string,
     brightness: float,
     contrast: float,
     saturation: float,
@@ -76,6 +93,20 @@ export struct SidebarState {
     sleep-label: string,
     waveform: bool,
     metadata: bool,
+    // Phase 4: the look is applied to the frames the engine already hands the UI, so these
+    // sliders change the picture that is playing instead of waiting for the next file.
+    video-posterize-on: bool,
+    video-crop-top: float,
+    video-crop-bottom: float,
+    video-crop-left: float,
+    video-crop-right: float,
+    video-sharpen: float,
+    video-posterize: float,
+    video-sepia: float,
+    video-grain: float,
+    /// One label per look slider, filled by Rust so every read-out is formatted
+    /// with the same units as the value that reaches the frame pipeline.
+    video-fx-labels: [string],
 }
 
 component SliderRow inherits Rectangle {
@@ -88,23 +119,25 @@ component SliderRow inherits Rectangle {
 
     Text {
         x: 0; y: 0;
-        width: 100%; height: Theme.space-5;
+        width: 60%; height: Theme.space-5;
         text: root.label;
         color: Theme.text-body;
         font-family: Theme.font;
         font-size: Theme.text-2;
         vertical-alignment: center;
         horizontal-alignment: Theme.rtl ? right : left;
+        overflow: elide;
     }
     Text {
-        x: 0; y: 0;
-        width: 100%; height: Theme.space-5;
+        x: Theme.rtl ? 0px : parent.width * 0.6; y: 0;
+        width: parent.width * 0.4; height: Theme.space-5;
         text: root.value-label;
         color: Theme.accent;
         font-family: Theme.font;
         font-size: Theme.text-2;
         vertical-alignment: center;
         horizontal-alignment: Theme.rtl ? left : right;
+        overflow: elide;
     }
     VfmSlider {
         y: Theme.space-5;
@@ -160,7 +193,7 @@ component SectionHeader inherits Rectangle {
 
     height: Theme.control-height-sm;
     Text {
-        x: Theme.rtl ? 0px : Theme.space-2;
+        x: Theme.rtl ? (root.show-action ? 96px : 0px) : Theme.space-2;
         width: parent.width - Theme.space-2 - (root.show-action ? 96px : 0px);
         y: 0; height: 100%;
         text: root.title;
@@ -170,6 +203,7 @@ component SectionHeader inherits Rectangle {
         font-weight: 600;
         vertical-alignment: center;
         horizontal-alignment: Theme.rtl ? right : left;
+        overflow: elide;
     }
     if root.show-action: Text {
         x: Theme.rtl ? Theme.space-2 : parent.width - 96px;
@@ -185,6 +219,72 @@ component SectionHeader inherits Rectangle {
     }
 }
 
+/// Collapsible section heading: the whole row toggles, and the chevron mirrors the state.
+component CollapsibleHeader inherits Rectangle {
+    in property <string> title;
+    in-out property <bool> open: true;
+
+    height: Theme.control-height-sm;
+    border-radius: Theme.radius-sm;
+    background: hit.has-hover ? Theme.bg-surface : transparent;
+
+    Text {
+        x: Theme.rtl ? Theme.space-6 : Theme.space-2;
+        width: parent.width - Theme.space-6 - Theme.space-2;
+        y: 0; height: 100%;
+        text: root.title;
+        color: Theme.text-secondary;
+        font-family: Theme.font;
+        font-size: Theme.text-2;
+        font-weight: 600;
+        vertical-alignment: center;
+        horizontal-alignment: Theme.rtl ? right : left;
+        overflow: elide;
+    }
+    Text {
+        x: Theme.rtl ? Theme.space-2 : parent.width - Theme.space-5;
+        width: Theme.space-3; y: 0; height: 100%;
+        text: root.open ? "▾" : "▸";
+        color: Theme.text-secondary;
+        font-family: Theme.font;
+        font-size: Theme.text-1;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    hit := TouchArea { width: 100%; height: 100%; clicked => { root.open = !root.open; } }
+}
+
+/// A row of colour swatches. Index 0 is "as authored" and is drawn as an empty circle so the
+/// choice is visible instead of pretending a colour was picked.
+component ColorPalette inherits Rectangle {
+    in property <[color]> colors;
+    in property <int> current: 0;
+    callback picked(int);
+
+    height: 26px;
+    HorizontalLayout {
+        spacing: Theme.space-1;
+        for entry[i] in root.colors: Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: entry;
+            border-width: i == root.current ? Theme.focus-width : Theme.border-width;
+            border-color: i == root.current ? Theme.accent : Theme.border-default;
+            Text {
+                width: 100%; height: 100%;
+                text: i == 0 ? "A" : "";
+                color: Theme.text-secondary;
+                font-family: Theme.font;
+                font-size: Theme.text-1;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            TouchArea { width: 100%; height: 100%; clicked => { root.picked(i); } }
+        }
+    }
+}
+
 component ToggleRow inherits Rectangle {
     in property <string> label;
     in-out property <bool> checked: false;
@@ -193,13 +293,14 @@ component ToggleRow inherits Rectangle {
     height: Theme.control-height-lg;
     Text {
         x: 0; y: 0;
-        width: 70%; height: 100%;
+        width: parent.width - 56px; height: 100%;
         text: root.label;
         color: Theme.text-body;
         font-family: Theme.font;
         font-size: Theme.text-3;
         vertical-alignment: center;
         horizontal-alignment: Theme.rtl ? right : left;
+        overflow: elide;
     }
     VfmToggle {
         x: Theme.rtl ? 0px : parent.width - self.width;
@@ -209,9 +310,40 @@ component ToggleRow inherits Rectangle {
     }
 }
 
+component SidebarTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback selected();
+
+    horizontal-stretch: 1;
+    height: Theme.control-height-sm;
+    border-radius: Theme.radius-sm;
+    background: root.active ? Theme.accent-soft : transparent;
+
+    Text {
+        width: 100%; height: 100%;
+        text: root.label;
+        color: root.active ? Theme.accent : Theme.text-secondary;
+        font-family: Theme.font;
+        font-size: Theme.text-1;
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    tab-focus := FocusScope {
+        width: 100%; height: 100%;
+        key-pressed(event) => {
+            if (Keys.is-enter(event.text) || event.text == " ") { root.selected(); return accept; }
+            reject
+        }
+        TouchArea { width: 100%; height: 100%; clicked => { root.selected(); } }
+    }
+}
+
 export component RightSidebar inherits Rectangle {
     in property <length> view-width: 1280px;
     in property <length> view-height: 720px;
+    in property <length> bottombar-height: Theme.player-bottombar-height;
     in property <image> preview-frame;
 
     in-out property <SidebarState> state;
@@ -221,6 +353,22 @@ export component RightSidebar inherits Rectangle {
     in-out property <[string]> eq-options;
     in-out property <[string]> audio-device-options;
     in-out property <[string]> aspect-options;
+    // Phase 8: real subtitle track/language choices and the live equalizer bands.
+    in property <[string]> subtitle-track-options;
+    in property <[string]> subtitle-language-options;
+    in property <[EqBandRow]> eq-bands;
+    /// Index 0 is "as authored"; the other entries are the fonts the app registers.
+    in property <[string]> subtitle-font-options: ["Auto", "Inter", "Noto Sans Arabic"];
+    /// Text/outline swatches. Index 0 means "keep the subtitle's own colour".
+    in property <[color]> subtitle-colors: [transparent, #FFFFFF, #000000, #FFE066, #4DD2FF, #7BED9F, #FF9FF3, #FFB366];
+    // Panel-local collapse state: a view preference, never part of the snapshot.
+    property <bool> defaults-open: true;
+    property <bool> sync-open: true;
+    property <bool> appearance-open: true;
+    property <bool> files-open: false;
+    property <bool> audio-output-open: true;
+    property <bool> audio-eq-open: true;
+    property <bool> video-look-open: true;
     // Phase 7: chapter list, bookmark list and the metadata panel.
     in-out property <[TimelineRow]> chapter-rows;
     in-out property <[TimelineRow]> bookmark-rows;
@@ -237,7 +385,6 @@ export component RightSidebar inherits Rectangle {
     in-out property <string> preset-scope-label <=> root.state.preset-scope-label;
     in-out property <string> subtitle-font-name <=> root.state.subtitle-font-name;
     in-out property <string> subtitle-language-name <=> root.state.subtitle-language-name;
-    in-out property <string> audio-filters-label <=> root.state.audio-filters-label;
 
     in-out property <float> subtitle-delay <=> root.state.subtitle-delay;
     in-out property <float> subtitle-size <=> root.state.subtitle-size;
@@ -249,11 +396,21 @@ export component RightSidebar inherits Rectangle {
     in-out property <string> subtitle-outline-label <=> root.state.subtitle-outline-label;
     in-out property <bool> subtitle-relative <=> root.state.subtitle-relative;
     in-out property <bool> subtitle-timeline <=> root.state.subtitle-timeline;
+    in-out property <int> subtitle-track-index <=> root.state.subtitle-track-index;
+    in-out property <int> subtitle-language-index <=> root.state.subtitle-language-index;
+    in-out property <int> subtitle-font-index <=> root.state.subtitle-font-index;
+    in-out property <int> subtitle-color-index <=> root.state.subtitle-color-index;
+    in-out property <int> subtitle-outline-color-index <=> root.state.subtitle-outline-color-index;
+    in-out property <float> subtitle-speed <=> root.state.subtitle-speed;
+    in-out property <float> subtitle-duration <=> root.state.subtitle-duration;
+    in-out property <string> subtitle-speed-label <=> root.state.subtitle-speed-label;
+    in-out property <string> subtitle-duration-label <=> root.state.subtitle-duration-label;
+    in-out property <string> subtitle-format-label <=> root.state.subtitle-format-label;
 
     in-out property <float> audio-delay <=> root.state.audio-delay;
     in-out property <string> audio-delay-label <=> root.state.audio-delay-label;
-    in-out property <bool> audio-normalize <=> root.state.audio-normalize;
-    in-out property <bool> audio-surround <=> root.state.audio-surround;
+    in-out property <float> eq-preamp <=> root.state.eq-preamp;
+    in-out property <string> eq-preamp-label <=> root.state.eq-preamp-label;
 
     in-out property <float> brightness <=> root.state.brightness;
     in-out property <float> contrast <=> root.state.contrast;
@@ -276,24 +433,45 @@ export component RightSidebar inherits Rectangle {
     in-out property <string> sleep-label <=> root.state.sleep-label;
     in-out property <bool> waveform <=> root.state.waveform;
     in-out property <bool> metadata <=> root.state.metadata;
+    // Phase 4: the look is applied to the frames the engine hands the UI.
+    in-out property <bool> video-posterize-on <=> root.state.video-posterize-on;
+    in-out property <float> video-crop-top <=> root.state.video-crop-top;
+    in-out property <float> video-crop-bottom <=> root.state.video-crop-bottom;
+    in-out property <float> video-crop-left <=> root.state.video-crop-left;
+    in-out property <float> video-crop-right <=> root.state.video-crop-right;
+    in-out property <float> video-sharpen <=> root.state.video-sharpen;
+    in-out property <float> video-posterize <=> root.state.video-posterize;
+    in-out property <float> video-sepia <=> root.state.video-sepia;
+    in-out property <float> video-grain <=> root.state.video-grain;
+    in-out property <[string]> video-fx-labels <=> root.state.video-fx-labels;
 
     callback close();
     callback setting-changed(string, float);
     callback toggle-changed(string, bool);
     callback option-changed(string, int);
+    callback subtitle-track-selected(int);
+    callback subtitle-language-selected(int);
+    callback eq-band-changed(int, float);
+    callback open-advanced-settings(string);
     callback preset-action(string, int);
     /// "chapter" | "bookmark" | "bookmark-add" | "bookmark-remove" | "bookmark-rename"
     callback timeline-action(string, int);
 
     x: Theme.rtl ? 0px : root.view-width - self.width;
-    y: Theme.player-topbar-height;
+    y: Theme.player-topbar-height + Theme.space-2;
     width: min(340px, root.view-width);
-    height: max(0px, root.view-height - Theme.player-topbar-height - Theme.player-bottombar-height);
+    height: max(0px, root.view-height - Theme.player-topbar-height - root.bottombar-height - 2 * Theme.space-2);
     z: 28;
     visible: root.show;
     border-width: Theme.border-width;
     border-color: Theme.border-default;
     background: Theme.bg-elevated;
+    clip: true;
+
+    TouchArea {
+        width: 100%;
+        height: 100%;
+    }
 
     VerticalLayout {
         padding: Theme.space-3;
@@ -311,9 +489,11 @@ export component RightSidebar inherits Rectangle {
                 vertical-alignment: center;
                 horizontal-alignment: Theme.rtl ? right : left;
             }
-            VfmButton {
-                width: Theme.control-height-sm;
-                text: "×";
+            VfmIconButton {
+                size: Theme.control-height-sm;
+                glyph-size: Theme.icon-size-sm;
+                icon: @image-url("../../../assets/icons/control/close.svg");
+                tooltip-text: Strings.s_action_close;
                 clicked => { root.close(); }
             }
         }
@@ -322,262 +502,287 @@ export component RightSidebar inherits Rectangle {
         // smallest type step and elide instead of overflowing.
         HorizontalLayout {
             spacing: 2px;
-            Rectangle {
-                horizontal-stretch: 1;
-                height: Theme.control-height-sm;
-                border-radius: Theme.radius-sm;
-                background: root.tab == 0 ? Theme.accent-soft : transparent;
-                Text {
-                    width: 100%; height: 100%;
-                    text: Strings.s_action_subtitles;
-                    color: root.tab == 0 ? Theme.accent : Theme.text-secondary;
-                    font-family: Theme.font;
-                    font-size: Theme.text-1;
-                    overflow: elide;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                TouchArea { width: 100%; height: 100%; clicked => { root.tab = 0; } }
-            }
-            Rectangle {
-                horizontal-stretch: 1;
-                height: Theme.control-height-sm;
-                border-radius: Theme.radius-sm;
-                background: root.tab == 1 ? Theme.accent-soft : transparent;
-                Text {
-                    width: 100%; height: 100%;
-                    text: Strings.s_action_audio;
-                    color: root.tab == 1 ? Theme.accent : Theme.text-secondary;
-                    font-family: Theme.font;
-                    font-size: Theme.text-1;
-                    overflow: elide;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                TouchArea { width: 100%; height: 100%; clicked => { root.tab = 1; } }
-            }
-            Rectangle {
-                horizontal-stretch: 1;
-                height: Theme.control-height-sm;
-                border-radius: Theme.radius-sm;
-                background: root.tab == 2 ? Theme.accent-soft : transparent;
-                Text {
-                    width: 100%; height: 100%;
-                    text: Strings.s_action_video;
-                    color: root.tab == 2 ? Theme.accent : Theme.text-secondary;
-                    font-family: Theme.font;
-                    font-size: Theme.text-1;
-                    overflow: elide;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                TouchArea { width: 100%; height: 100%; clicked => { root.tab = 2; } }
-            }
-            Rectangle {
-                horizontal-stretch: 1;
-                height: Theme.control-height-sm;
-                border-radius: Theme.radius-sm;
-                background: root.tab == 3 ? Theme.accent-soft : transparent;
-                Text {
-                    width: 100%; height: 100%;
-                    text: Strings.s_menu_playback;
-                    color: root.tab == 3 ? Theme.accent : Theme.text-secondary;
-                    font-family: Theme.font;
-                    font-size: Theme.text-1;
-                    overflow: elide;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                TouchArea { width: 100%; height: 100%; clicked => { root.tab = 3; } }
-            }
-            Rectangle {
-                horizontal-stretch: 1;
-                height: Theme.control-height-sm;
-                border-radius: Theme.radius-sm;
-                background: root.tab == 4 ? Theme.accent-soft : transparent;
-                Text {
-                    width: 100%; height: 100%;
-                    text: Strings.s_sidebar_presets;
-                    color: root.tab == 4 ? Theme.accent : Theme.text-secondary;
-                    font-family: Theme.font;
-                    font-size: Theme.text-1;
-                    overflow: elide;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                TouchArea { width: 100%; height: 100%; clicked => { root.tab = 4; } }
-            }
+            SidebarTab { label: Strings.s_action_subtitles; active: root.tab == 0; selected => { root.tab = 0; } }
+            SidebarTab { label: Strings.s_action_audio; active: root.tab == 1; selected => { root.tab = 1; } }
+            SidebarTab { label: Strings.s_action_video; active: root.tab == 2; selected => { root.tab = 2; } }
+            SidebarTab { label: Strings.s_menu_playback; active: root.tab == 3; selected => { root.tab = 3; } }
+            SidebarTab { label: Strings.s_sidebar_presets; active: root.tab == 4; selected => { root.tab = 4; } }
         }
 
-        Flickable {
+        // Scrollable panel body wrapped so a scrollbar can overlay the right edge:
+        // phase-7 shipped wheel scrolling with no visible indicator of the overflow.
+        Rectangle {
             vertical-stretch: 1;
-            // The playback tab grows with its lists, so the scroll extent is derived from
-            // the row counts instead of a fixed 720px.
-            content-height: max(
-                self.height,
-                720px + root.chapter-rows.length * 34px + root.bookmark-rows.length * 34px + root.metadata-rows.length * 28px,
-            );
+            scroll-flick := Flickable {
+                width: 100%; height: 100%;
+                content-height: max(self.height, scroll-content.preferred-height);
+                scroll-content := VerticalLayout {
+                    width: 100%;
+                    // Keep the overlay scrollbar from covering right-aligned values.
+                    padding-right: Theme.space-4;
+                    spacing: 0px;
+                    // Short tabs must hug the top: a stretched layout would spread a
+                    // handful of rows over the whole panel.
+                    alignment: start;
 
             if root.tab == 0: VerticalLayout {
                 spacing: Theme.space-2;
-                SliderRow {
-                    label: Strings.s_subtitle_delay;
-                    value-label: root.subtitle-delay-label;
-                    value <=> root.subtitle-delay;
-                    changed(v) => { root.setting-changed("subtitle.delay", v); }
+
+                // ---- subtitle defaults: which track, in which language ----
+                CollapsibleHeader {
+                    title: Strings.s_sidebar_subtitle_defaults;
+                    open <=> root.defaults-open;
                 }
-                SliderRow {
-                    label: Strings.s_subtitle_size;
-                    value-label: root.subtitle-size-label;
-                    value <=> root.subtitle-size;
-                    changed(v) => { root.setting-changed("subtitle.size", v); }
-                }
-                SliderRow {
-                    label: Strings.s_subtitle_position;
-                    value-label: root.subtitle-position-label;
-                    value <=> root.subtitle-position;
-                    changed(v) => { root.setting-changed("subtitle.position", v); }
-                }
-                SliderRow {
-                    label: Strings.s_sidebar_subtitle_outline;
-                    value-label: root.subtitle-outline-label;
-                    value <=> root.subtitle-outline;
-                    changed(v) => { root.setting-changed("subtitle.outline", v); }
-                }
-                ToggleRow {
-                    label: Strings.s_sidebar_subtitle_relative_size;
-                    checked <=> root.subtitle-relative;
-                    changed(v) => { root.toggle-changed("subtitle.relative", v); }
-                }
-                ToggleRow {
-                    label: Strings.s_sidebar_subtitle_timeline;
-                    checked <=> root.subtitle-timeline;
-                    changed(v) => { root.toggle-changed("subtitle.timeline", v); }
-                }
-                Rectangle {
-                    height: Theme.control-height-md;
+                if root.defaults-open: VerticalLayout {
+                    spacing: Theme.space-2;
                     Text {
-                        x: 0; y: 0;
-                        width: 100%; height: 100%;
-                        text: Strings.s_sidebar_subtitle_font;
-                        color: Theme.text-secondary;
+                        text: Strings.s_sidebar_subtitle_track;
+                        color: Theme.text-body;
                         font-family: Theme.font;
                         font-size: Theme.text-2;
-                        vertical-alignment: center;
                         horizontal-alignment: Theme.rtl ? right : left;
                     }
-                    Text {
-                        x: 0; y: 0;
-                        width: 100%; height: 100%;
-                        text: root.subtitle-font-name;
-                        color: Theme.text-primary;
-                        font-family: Theme.font;
-                        font-size: Theme.text-2;
-                        vertical-alignment: center;
-                        horizontal-alignment: Theme.rtl ? left : right;
+                    VfmDropdown {
+                        options: root.subtitle-track-options;
+                        current-index <=> root.subtitle-track-index;
+                        selected(i) => { root.subtitle-track-selected(i); }
                     }
-                }
-                Rectangle {
-                    height: Theme.control-height-md;
                     Text {
-                        x: 0; y: 0;
-                        width: 100%; height: 100%;
                         text: Strings.s_sidebar_subtitle_language;
-                        color: Theme.text-secondary;
+                        color: Theme.text-body;
                         font-family: Theme.font;
                         font-size: Theme.text-2;
-                        vertical-alignment: center;
                         horizontal-alignment: Theme.rtl ? right : left;
                     }
-                    Text {
-                        x: 0; y: 0;
-                        width: 100%; height: 100%;
-                        text: root.subtitle-language-name;
-                        color: Theme.text-primary;
-                        font-family: Theme.font;
-                        font-size: Theme.text-2;
-                        vertical-alignment: center;
-                        horizontal-alignment: Theme.rtl ? left : right;
+                    VfmDropdown {
+                        options: root.subtitle-language-options;
+                        current-index <=> root.subtitle-language-index;
+                        selected(i) => { root.subtitle-language-selected(i); }
+                    }
+                    Rectangle {
+                        height: Theme.control-height-md;
+                        Text {
+                            x: 0; y: 0;
+                            width: 45%; height: 100%;
+                            text: Strings.s_sidebar_subtitle_format;
+                            color: Theme.text-secondary;
+                            font-family: Theme.font;
+                            font-size: Theme.text-2;
+                            vertical-alignment: center;
+                            horizontal-alignment: Theme.rtl ? right : left;
+                            overflow: elide;
+                        }
+                        Text {
+                            x: Theme.rtl ? 0px : parent.width * 0.48; y: 0;
+                            width: 52%; height: 100%;
+                            text: root.subtitle-format-label;
+                            color: Theme.text-primary;
+                            font-family: Theme.font;
+                            font-size: Theme.text-2;
+                            vertical-alignment: center;
+                            horizontal-alignment: Theme.rtl ? left : right;
+                            overflow: elide;
+                        }
                     }
                 }
-                VfmButton {
-                    text: Strings.s_sidebar_subtitle_add;
-                    clicked => { root.preset-action("add-subtitles", -1); }
+
+                // ---- sync: delay, drift speed and on-screen duration ----
+                CollapsibleHeader {
+                    title: Strings.s_sidebar_subtitle_sync;
+                    open <=> root.sync-open;
                 }
+                if root.sync-open: VerticalLayout {
+                    spacing: Theme.space-2;
+                    SliderRow {
+                        label: Strings.s_subtitle_delay;
+                        value-label: root.subtitle-delay-label;
+                        value <=> root.subtitle-delay;
+                        changed(v) => { root.setting-changed("subtitle.delay", v); }
+                    }
+                    SliderRow {
+                        label: Strings.s_sidebar_subtitle_speed;
+                        value-label: root.subtitle-speed-label;
+                        value <=> root.subtitle-speed;
+                        changed(v) => { root.setting-changed("subtitle.speed", v); }
+                    }
+                    SliderRow {
+                        label: Strings.s_sidebar_subtitle_duration;
+                        value-label: root.subtitle-duration-label;
+                        value <=> root.subtitle-duration;
+                        changed(v) => { root.setting-changed("subtitle.duration", v); }
+                    }
+                }
+
+                // ---- appearance: font, colours, size, position, outline ----
+                CollapsibleHeader {
+                    title: Strings.s_sidebar_subtitle_appearance;
+                    open <=> root.appearance-open;
+                }
+                if root.appearance-open: VerticalLayout {
+                    spacing: Theme.space-2;
+                    Text {
+                        text: Strings.s_sidebar_subtitle_font;
+                        color: Theme.text-body;
+                        font-family: Theme.font;
+                        font-size: Theme.text-2;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+                    VfmDropdown {
+                        options: root.subtitle-font-options;
+                        current-index <=> root.subtitle-font-index;
+                        selected(i) => { root.option-changed("subtitle.font", i); }
+                    }
+                    Text {
+                        text: Strings.s_sidebar_subtitle_text_color;
+                        color: Theme.text-body;
+                        font-family: Theme.font;
+                        font-size: Theme.text-2;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+                    ColorPalette {
+                        colors: root.subtitle-colors;
+                        current: root.subtitle-color-index;
+                        picked(i) => { root.option-changed("subtitle.color", i); }
+                    }
+                    Text {
+                        text: Strings.s_sidebar_subtitle_outline_color;
+                        color: Theme.text-body;
+                        font-family: Theme.font;
+                        font-size: Theme.text-2;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+                    ColorPalette {
+                        colors: root.subtitle-colors;
+                        current: root.subtitle-outline-color-index;
+                        picked(i) => { root.option-changed("subtitle.outline-color", i); }
+                    }
+                    SliderRow {
+                        label: Strings.s_subtitle_size;
+                        value-label: root.subtitle-size-label;
+                        value <=> root.subtitle-size;
+                        changed(v) => { root.setting-changed("subtitle.size", v); }
+                    }
+                    SliderRow {
+                        label: Strings.s_subtitle_position;
+                        value-label: root.subtitle-position-label;
+                        value <=> root.subtitle-position;
+                        changed(v) => { root.setting-changed("subtitle.position", v); }
+                    }
+                    SliderRow {
+                        label: Strings.s_sidebar_subtitle_outline;
+                        value-label: root.subtitle-outline-label;
+                        value <=> root.subtitle-outline;
+                        changed(v) => { root.setting-changed("subtitle.outline", v); }
+                    }
+                    ToggleRow {
+                        label: Strings.s_sidebar_subtitle_relative_size;
+                        checked <=> root.subtitle-relative;
+                        changed(v) => { root.toggle-changed("subtitle.relative", v); }
+                    }
+                    Text {
+                        text: Strings.s_sidebar_subtitle_overlay-note;
+                        color: Theme.text-secondary;
+                        font-family: Theme.font;
+                        font-size: Theme.text-1;
+                        wrap: word-wrap;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+                }
+
+                // ---- files and timeline ----
+                CollapsibleHeader {
+                    title: Strings.s_sidebar_subtitle_add;
+                    open <=> root.files-open;
+                }
+                if root.files-open: VerticalLayout {
+                    spacing: Theme.space-2;
+                    VfmButton {
+                        text: Strings.s_sidebar_subtitle_add;
+                        clicked => { root.preset-action("add-subtitles", -1); }
+                    }
+                    VfmButton {
+                        text: Strings.s_opensubtitles_title;
+                        clicked => { root.preset-action("search-subtitles", -1); }
+                    }
+                    ToggleRow {
+                        label: Strings.s_sidebar_subtitle_timeline;
+                        checked <=> root.subtitle-timeline;
+                        changed(v) => { root.toggle-changed("subtitle.timeline", v); }
+                    }
+                }
+
                 VfmButton {
-                    text: Strings.s_opensubtitles_title;
-                    clicked => { root.preset-action("search-subtitles", -1); }
+                    text: Strings.s_sidebar_open_advanced;
+                    clicked => { root.open-advanced-settings("subtitles"); }
                 }
             }
 
             if root.tab == 1: VerticalLayout {
                 spacing: Theme.space-2;
-                SliderRow {
-                    label: Strings.s_sidebar_audio_delay;
-                    value-label: root.audio-delay-label;
-                    value <=> root.audio-delay;
-                    changed(v) => { root.setting-changed("audio.delay", v); }
+
+                // ---- output: delay, device and the two volume filters ----
+                CollapsibleHeader {
+                    title: Strings.s_sidebar_audio_output;
+                    open <=> root.audio-output-open;
                 }
-                Rectangle {
-                    height: Theme.control-height-md;
-                    Text {
-                        width: 100%; height: 100%;
-                        text: Strings.s_sidebar_audio_equalizer;
-                        color: Theme.text-body;
-                        font-family: Theme.font;
-                        font-size: Theme.text-2;
-                        vertical-alignment: center;
+                if root.audio-output-open: VerticalLayout {
+                    spacing: Theme.space-2;
+                    SliderRow {
+                        label: Strings.s_sidebar_audio_delay;
+                        value-label: root.audio-delay-label;
+                        value <=> root.audio-delay;
+                        changed(v) => { root.setting-changed("audio.delay", v); }
                     }
-                }
-                VfmDropdown {
-                    options: root.eq-options;
-                    current-index <=> root.eq-index;
-                    selected(i) => { root.option-changed("audio.eq", i); }
-                }
-                Rectangle {
-                    height: Theme.control-height-md;
                     Text {
-                        width: 100%; height: 100%;
                         text: Strings.s_sidebar_audio_device;
                         color: Theme.text-body;
                         font-family: Theme.font;
                         font-size: Theme.text-2;
-                        vertical-alignment: center;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+                    VfmDropdown {
+                        options: root.audio-device-options;
+                        current-index <=> root.audio-device-index;
+                        selected(i) => { root.option-changed("audio.device", i); }
                     }
                 }
-                VfmDropdown {
-                    options: root.audio-device-options;
-                    current-index <=> root.audio-device-index;
-                    selected(i) => { root.option-changed("audio.device", i); }
+
+                // ---- equalizer: preset plus preamp and the ten live bands ----
+                CollapsibleHeader {
+                    title: Strings.s_sidebar_audio_equalizer;
+                    open <=> root.audio-eq-open;
                 }
-                ToggleRow {
-                    label: Strings.s_sidebar_audio_normalize;
-                    checked <=> root.audio-normalize;
-                    changed(v) => { root.toggle-changed("audio.normalize", v); }
-                }
-                ToggleRow {
-                    label: Strings.s_sidebar_audio_surround;
-                    checked <=> root.audio-surround;
-                    changed(v) => { root.toggle-changed("audio.surround", v); }
-                }
-                Text {
-                    text: Strings.s_sidebar_audio_filters;
-                    color: Theme.text-secondary;
-                    font-family: Theme.font;
-                    font-size: Theme.text-2;
-                    vertical-alignment: center;
-                }
-                Rectangle {
-                    height: Theme.control-height-md;
+                if root.audio-eq-open: VerticalLayout {
+                    spacing: Theme.space-2;
+                    VfmDropdown {
+                        options: root.eq-options;
+                        current-index <=> root.eq-index;
+                        selected(i) => { root.option-changed("audio.eq", i); }
+                    }
+                    SliderRow {
+                        label: Strings.s_sidebar_audio_preamp;
+                        value-label: root.eq-preamp-label;
+                        value <=> root.eq-preamp;
+                        changed(v) => { root.setting-changed("audio.preamp", v); }
+                    }
                     Text {
-                        width: 100%; height: 100%;
-                        text: root.audio-filters-label;
-                        color: Theme.text-primary;
+                        text: Strings.s_sidebar_audio_bands;
+                        color: Theme.text-secondary;
                         font-family: Theme.font;
-                        font-size: Theme.text-3;
-                        overflow: elide;
-                        vertical-alignment: center;
+                        font-size: Theme.text-2;
+                        horizontal-alignment: Theme.rtl ? right : left;
                     }
+                    for band[i] in root.eq-bands: SliderRow {
+                        label: band.name;
+                        value-label: band.label;
+                        value: band.value;
+                        changed(v) => { root.eq-band-changed(i, v); }
+                    }
+                }
+
+                VfmButton {
+                    text: Strings.s_sidebar_open_advanced;
+                    clicked => { root.open-advanced-settings("audio"); }
                 }
             }
 
@@ -663,6 +868,81 @@ export component RightSidebar inherits Rectangle {
                     label: Strings.s_sidebar_video_flip_v;
                     checked <=> root.flip-v;
                     changed(v) => { root.toggle-changed("video.flip-v", v); }
+                }
+
+                // ---- phase 4: crop and the look. The engine applies these to every frame,
+                // so the picture changes while the slider moves.
+                CollapsibleHeader {
+                    title: Strings.s_sidebar_video_look;
+                    open <=> root.video-look-open;
+                }
+                if root.video-look-open: VerticalLayout {
+                    spacing: Theme.space-2;
+                    Text {
+                        text: Strings.s_sidebar_video_live_note;
+                        color: Theme.text-muted;
+                        font-family: Theme.font;
+                        font-size: Theme.text-1;
+                        wrap: word-wrap;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+                    SliderRow {
+                        label: Strings.s_sidebar_video_crop_top;
+                        value-label: root.video-fx-labels[0];
+                        value <=> root.video-crop-top;
+                        changed(v) => { root.setting-changed("video.crop.top", v); }
+                    }
+                    SliderRow {
+                        label: Strings.s_sidebar_video_crop_bottom;
+                        value-label: root.video-fx-labels[1];
+                        value <=> root.video-crop-bottom;
+                        changed(v) => { root.setting-changed("video.crop.bottom", v); }
+                    }
+                    SliderRow {
+                        label: Strings.s_sidebar_video_crop_left;
+                        value-label: root.video-fx-labels[2];
+                        value <=> root.video-crop-left;
+                        changed(v) => { root.setting-changed("video.crop.left", v); }
+                    }
+                    SliderRow {
+                        label: Strings.s_sidebar_video_crop_right;
+                        value-label: root.video-fx-labels[3];
+                        value <=> root.video-crop-right;
+                        changed(v) => { root.setting-changed("video.crop.right", v); }
+                    }
+                    SliderRow {
+                        label: Strings.s_sidebar_video_sharpen;
+                        value-label: root.video-fx-labels[4];
+                        value <=> root.video-sharpen;
+                        changed(v) => { root.setting-changed("video.sharpen", v); }
+                    }
+                    ToggleRow {
+                        label: Strings.s_sidebar_video_posterize;
+                        checked <=> root.video-posterize-on;
+                        changed(v) => { root.toggle-changed("video.posterize", v); }
+                    }
+                    if root.video-posterize-on: SliderRow {
+                        label: Strings.s_sidebar_video_posterize_level;
+                        value-label: root.video-fx-labels[5];
+                        value <=> root.video-posterize;
+                        changed(v) => { root.setting-changed("video.posterize.level", v); }
+                    }
+                    SliderRow {
+                        label: Strings.s_sidebar_video_sepia;
+                        value-label: root.video-fx-labels[6];
+                        value <=> root.video-sepia;
+                        changed(v) => { root.setting-changed("video.sepia", v); }
+                    }
+                    SliderRow {
+                        label: Strings.s_sidebar_video_grain;
+                        value-label: root.video-fx-labels[7];
+                        value <=> root.video-grain;
+                        changed(v) => { root.setting-changed("video.grain", v); }
+                    }
+                }
+                VfmButton {
+                    text: Strings.s_sidebar_open_advanced;
+                    clicked => { root.open-advanced-settings("video"); }
                 }
             }
 
@@ -758,7 +1038,7 @@ export component RightSidebar inherits Rectangle {
                     for row[i] in root.metadata-rows: Rectangle {
                         height: 28px;
                         Text {
-                            x: Theme.rtl ? 0px : Theme.space-2;
+                            x: Theme.rtl ? parent.width * 0.42 : Theme.space-2;
                             width: parent.width * 0.4 - Theme.space-2; height: 100%;
                             text: row.label;
                             color: Theme.text-secondary;
@@ -769,7 +1049,7 @@ export component RightSidebar inherits Rectangle {
                             horizontal-alignment: Theme.rtl ? right : left;
                         }
                         Text {
-                            x: parent.width * 0.42;
+                            x: Theme.rtl ? Theme.space-2 : parent.width * 0.42;
                             width: parent.width * 0.58 - Theme.space-2; height: 100%;
                             text: row.value;
                             color: Theme.text-primary;
@@ -780,6 +1060,10 @@ export component RightSidebar inherits Rectangle {
                             horizontal-alignment: Theme.rtl ? left : right;
                         }
                     }
+                }
+                VfmButton {
+                    text: Strings.s_sidebar_open_advanced;
+                    clicked => { root.open-advanced-settings("playback"); }
                 }
             }
 
@@ -835,14 +1119,8 @@ export component RightSidebar inherits Rectangle {
                     primary: true;
                     clicked => { root.preset-action("save", -1); }
                 }
-                Flickable {
-                    // The list is the flexible region: it takes the slack so the
-                    // Apply / Rename / Delete row stays pinned to the bottom.
-                    vertical-stretch: 1;
-                    min-height: 160px;
-                    content-height: max(160px, root.preset-rows.length * 44px);
-                    VerticalLayout {
-                        spacing: Theme.space-1;
+                VerticalLayout {
+                    spacing: Theme.space-1;
                         if root.preset-rows.length == 0: Text {
                             height: 44px;
                             text: Strings.s_preset_empty;
@@ -885,7 +1163,6 @@ export component RightSidebar inherits Rectangle {
                             }
                         }
                     }
-                }
                 HorizontalLayout {
                     spacing: Theme.space-2;
                     VfmButton {
@@ -903,6 +1180,22 @@ export component RightSidebar inherits Rectangle {
                         text: Strings.s_preset_delete;
                         clicked => { root.preset-action("delete", root.active-preset-index); }
                     }
+                }
+            }
+                }
+            }
+            // Visible scrollbar whenever the panel overflows (phase-7 gap: wheel
+            // scrolling worked but nothing hinted at more content).
+            if scroll-flick.content-height > scroll-flick.height + 1px: VfmScrollBar {
+                x: Theme.rtl ? Theme.space-1 : parent.width - self.width - Theme.space-1;
+                y: 0;
+                height: parent.height;
+                value: clamp(scroll-flick.content-y
+                    / max(1px, scroll-flick.content-height - scroll-flick.height), 0, 1);
+                page-size: scroll-flick.height
+                    / max(1px, scroll-flick.content-height);
+                scrolled(v) => {
+                    scroll-flick.content-y = v * (scroll-flick.content-height - scroll-flick.height);
                 }
             }
         }

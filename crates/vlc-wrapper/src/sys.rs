@@ -173,7 +173,10 @@ pub struct VlcApi {
     pub video_set_adjust_int: unsafe extern "C" fn(*mut c_void, u32, c_int),
     pub video_set_adjust_float: unsafe extern "C" fn(*mut c_void, u32, f32),
     pub video_set_scale: unsafe extern "C" fn(*mut c_void, f32),
+    pub equalizer_new: unsafe extern "C" fn() -> *mut c_void,
     pub equalizer_new_from_preset: unsafe extern "C" fn(u32) -> *mut c_void,
+    pub equalizer_set_preamp: unsafe extern "C" fn(*mut c_void, f32) -> c_int,
+    pub equalizer_set_amp_at_index: unsafe extern "C" fn(*mut c_void, f32, u32) -> c_int,
     pub equalizer_release: unsafe extern "C" fn(*mut c_void),
     pub player_set_equalizer: unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int,
     pub video_take_snapshot:
@@ -452,9 +455,21 @@ impl VlcApi {
                 b"libvlc_video_set_scale\0",
                 unsafe extern "C" fn(*mut c_void, f32)
             ),
+            equalizer_new: sym!(
+                b"libvlc_audio_equalizer_new\0",
+                unsafe extern "C" fn() -> *mut c_void
+            ),
             equalizer_new_from_preset: sym!(
                 b"libvlc_audio_equalizer_new_from_preset\0",
                 unsafe extern "C" fn(u32) -> *mut c_void
+            ),
+            equalizer_set_preamp: sym!(
+                b"libvlc_audio_equalizer_set_preamp\0",
+                unsafe extern "C" fn(*mut c_void, f32) -> c_int
+            ),
+            equalizer_set_amp_at_index: sym!(
+                b"libvlc_audio_equalizer_set_amp_at_index\0",
+                unsafe extern "C" fn(*mut c_void, f32, u32) -> c_int
             ),
             equalizer_release: sym!(
                 b"libvlc_audio_equalizer_release\0",

@@ -8,6 +8,7 @@ pub mod drop;
 pub mod hotkeys;
 pub mod layout;
 pub mod library;
+pub mod look;
 pub mod machine;
 pub mod open_media;
 pub mod opensubtitles;
@@ -39,14 +40,15 @@ pub use drop::{
     SUBTITLE_EXTENSIONS as DROP_SUBTITLE_EXTENSIONS,
 };
 pub use hotkeys::{
-    apply_binding, default_bindings, find_conflicts, normalize_combo, Action, Binding, Conflict,
-    HotkeyConfig, KEYS_VERSION,
+    apply_binding, default_bindings, find_conflicts, normalize_combo, Action, Binding, Category,
+    Conflict, HotkeyConfig, KEYS_VERSION,
 };
 pub use library::{
     parse_m3u, FolderScanner, LibraryEntry, LibraryFilter, MediaKind, Page, ScanCancellation,
     ScanOptions, SortMode, StreamEntry, ThumbnailCache, ViewMode, MUSIC_EXTENSIONS,
     VIDEO_EXTENSIONS,
 };
+pub use look::VideoLook;
 pub use machine::{CoreEvent, PlayerAction, PlayerStateMachine};
 pub use opensubtitles::{
     error_for_status as subtitle_api_error_for_status, hash_search_url, movie_hash,

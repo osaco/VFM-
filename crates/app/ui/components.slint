@@ -4,6 +4,19 @@
 
 import { Theme } from "theme.slint";
 
+// Slint's Win32 backend reports special keys as private-use codepoints (U+F700..) and
+// control codes rather than the "ArrowLeft"-style names other backends use. Every
+// key-pressed handler that matches on names must go through these helpers so keyboard
+// navigation works the same on every platform.
+export global Keys {
+    public pure function is-left(t: string) -> bool { return t == "ArrowLeft" || t == "\u{F702}"; }
+    public pure function is-right(t: string) -> bool { return t == "ArrowRight" || t == "\u{F703}"; }
+    public pure function is-up(t: string) -> bool { return t == "ArrowUp" || t == "\u{F700}"; }
+    public pure function is-down(t: string) -> bool { return t == "ArrowDown" || t == "\u{F701}"; }
+    public pure function is-enter(t: string) -> bool { return t == "Enter" || t == "\u{d}" || t == "\u{a}"; }
+    public pure function is-escape(t: string) -> bool { return t == "Escape" || t == "\u{1b}"; }
+}
+
 export component VfmTooltip inherits Rectangle {
     in property <string> text;
     in property <bool> show: false;
@@ -24,6 +37,7 @@ export component VfmTooltip inherits Rectangle {
             font-family: Theme.font;
             font-size: Theme.text-1;
             vertical-alignment: center;
+            overflow: elide;
         }
     }
 }
@@ -69,6 +83,8 @@ export component VfmButton inherits Rectangle {
             font-weight: 500;
             horizontal-alignment: center;
             vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
         }
     }
 
@@ -76,7 +92,7 @@ export component VfmButton inherits Rectangle {
         width: 100%; height: 100%;
         enabled: !root.disabled;
         key-pressed(event) => {
-            if (event.text == " " || event.text == "Enter") { root.clicked(); return accept; }
+            if (event.text == " " || Keys.is-enter(event.text)) { root.clicked(); return accept; }
             reject
         }
         touch := TouchArea {
@@ -98,6 +114,8 @@ export component VfmIconButton inherits Rectangle {
     in property <length> size: Theme.control-height-md;
     in property <length> glyph-size: Theme.icon-size-md;
     in property <bool> square: false;
+    in property <bool> tooltip-above: false;
+    in property <bool> tooltip-flip: false;
     callback clicked();
 
     width: root.size;
@@ -119,8 +137,10 @@ export component VfmIconButton inherits Rectangle {
     }
 
     tip := VfmTooltip {
-        x: (root.width - self.width) / 2;
-        y: root.height + Theme.space-1;
+        x: root.tooltip-flip
+            ? root.width - self.width
+            : clamp((root.width - self.width) / 2, 0px, max(0px, root.width - self.width));
+        y: root.tooltip-above ? -self.height - Theme.space-1 : root.height + Theme.space-1;
         z: 10;
         width: Theme.tooltip-width;
         text: root.tooltip-text;
@@ -131,7 +151,7 @@ export component VfmIconButton inherits Rectangle {
         width: 100%; height: 100%;
         enabled: !root.disabled;
         key-pressed(event) => {
-            if (event.text == " " || event.text == "Enter") { root.clicked(); return accept; }
+            if (event.text == " " || Keys.is-enter(event.text)) { root.clicked(); return accept; }
             reject
         }
         touch := TouchArea {
@@ -171,7 +191,7 @@ export component VfmToggle inherits Rectangle {
         width: 100%; height: 100%;
         enabled: !root.disabled;
         key-pressed(event) => {
-            if (event.text == " " || event.text == "Enter") {
+            if (event.text == " " || Keys.is-enter(event.text)) {
                 root.checked = !root.checked;
                 root.changed(root.checked);
                 return accept;
@@ -235,10 +255,10 @@ export component VfmSlider inherits Rectangle {
         width: 100%; height: 100%;
         enabled: !root.disabled;
         key-pressed(event) => {
-            if (event.text == "ArrowLeft" || event.text == "ArrowDown") {
+            if (Keys.is-left(event.text) || Keys.is-down(event.text)) {
                 root.value = max(0, root.value - 0.05); root.changed(root.value); return accept;
             }
-            if (event.text == "ArrowRight" || event.text == "ArrowUp") {
+            if (Keys.is-right(event.text) || Keys.is-up(event.text)) {
                 root.value = min(1, root.value + 0.05); root.changed(root.value); return accept;
             }
             reject
@@ -267,14 +287,96 @@ export component VfmSlider inherits Rectangle {
     }
 }
 
+// One card, one position: the hover frame and its timecode share a single computed x, so
+// they cannot drift apart the way the old window-level thumbnail and bar-level tooltip did.
+export component VfmSeekPreview inherits Rectangle {
+    in property <length> hover-x: 0px;      // pointer position inside the track
+    in property <length> track-width: 0px;
+    in property <string> time-text: "";
+    in property <image> thumbnail;
+    in property <bool> has-thumbnail: false;
+    in property <bool> show: false;
+
+    property <length> card-width: root.has-thumbnail
+        ? Theme.preview-width
+        : max(Theme.preview-min-width, time-text.min-width + 2 * Theme.space-2);
+    // Frame + timecode row + the card's own vertical padding.
+    property <length> card-height: root.has-thumbnail
+        ? 2 * Theme.space-1 + Theme.thumbnail-height + Theme.preview-gap + Theme.preview-time-height
+        : 2 * Theme.space-1 + Theme.preview-time-height;
+
+    width: root.card-width;
+    // Centre on the pointer, then pull back inside the track at both ends so the card can
+    // never leave the window or sit over the transport buttons.
+    x: clamp(root.hover-x - self.width / 2, 0px, max(0px, root.track-width - self.width));
+    y: -self.card-height - Theme.space-3;
+    height: root.card-height;
+    z: 30;
+    visible: root.show && root.time-text != "";
+    border-radius: Theme.radius-md;
+    border-width: Theme.border-width;
+    border-color: Theme.border-default;
+    background: Theme.bg-elevated;
+    drop-shadow-color: Theme.shadow-color;
+    drop-shadow-blur: Theme.shadow-e2-blur;
+    drop-shadow-offset-y: Theme.shadow-e2-y;
+
+    // Layout is explicit rather than a VerticalLayout: a layout would stretch the Text to
+    // 100% and make card-width depend on itself.
+    if root.has-thumbnail: Rectangle {
+        x: Theme.space-1;
+        y: Theme.space-1;
+        width: parent.width - 2 * Theme.space-1;
+        height: Theme.thumbnail-height;
+        border-radius: Theme.radius-sm;
+        background: Theme.bg-video;
+        clip: true;
+        Image {
+            width: 100%; height: 100%;
+            source: root.thumbnail;
+            image-fit: ImageFit.cover;
+        }
+    }
+
+    Rectangle {
+        x: Theme.space-1;
+        y: Theme.space-1 + (root.has-thumbnail ? Theme.thumbnail-height + Theme.preview-gap : 0px);
+        width: parent.width - 2 * Theme.space-1;
+        height: Theme.preview-time-height;
+        border-radius: Theme.radius-sm;
+        background: Theme.accent-soft;
+    }
+
+    // The timecode is deliberately *not* stretched to the card width: its natural width is
+    // what sizes a frame-less card, so reading it back here cannot loop.
+    time-text := Text {
+        text: root.time-text;
+        color: Theme.text-primary;
+        font-family: Theme.font;
+        font-size: Theme.text-1;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        x: Theme.space-1;
+        y: Theme.space-1 + (root.has-thumbnail ? Theme.thumbnail-height + Theme.preview-gap : 0px);
+        height: Theme.preview-time-height;
+        width: max(self.min-width, parent.width - 2 * Theme.space-1);
+    }
+}
+
 // Thick player seek bar, measured from design/Player.png:
 // 28px pill track (#090909), 24px played pill (accent-soft) inset 2px, 8x24 accent thumb.
 export component VfmSeekBar inherits Rectangle {
     in-out property <float> position: 0;
     in property <float> buffered: 0;
     in property <string> tooltip-text;
+    in property <image> thumbnail;
+    in property <bool> has-thumbnail: false;
+    in property <bool> preview-show: false;
     in property <bool> compact: false;
     in property <length> area-height: Theme.seek-height;
+    // Raw pointer position along the track, in the track's own space. Kept separate from the
+    // logical `hovered` fraction because RTL mirrors the fraction but not the pixels.
+    in-out property <length> hover-x: 0px;
     // Bookmark positions in 0..1, drawn as ticks over the track.
     in property <[float]> markers;
     // Downsampled audio envelope, one entry per bar (0..1).
@@ -343,22 +445,22 @@ export component VfmSeekBar inherits Rectangle {
         border-radius: Theme.radius-sm;
         background: touch.has-hover || touch.pressed ? Theme.accent-hover : Theme.accent;
     }
-    tip := VfmTooltip {
-        x: clamp(touch.mouse-x - self.width / 2, 0px, root.width - self.width);
-        y: 0px;
-        width: Theme.tooltip-width;
-        z: 10;
-        text: root.tooltip-text;
-        show: touch.has-hover;
+    preview := VfmSeekPreview {
+        hover-x: root.hover-x;
+        track-width: root.width;
+        time-text: root.tooltip-text;
+        thumbnail: root.thumbnail;
+        has-thumbnail: root.has-thumbnail;
+        show: root.preview-show;
     }
 
     focus := FocusScope {
         width: 100%; height: 100%;
         key-pressed(event) => {
-            if (event.text == "ArrowLeft") {
+            if (Keys.is-left(event.text)) {
                 root.position = max(0, root.position - 0.02); root.seek-changed(root.position); return accept;
             }
-            if (event.text == "ArrowRight") {
+            if (Keys.is-right(event.text)) {
                 root.position = min(1, root.position + 0.02); root.seek-changed(root.position); return accept;
             }
             reject
@@ -376,11 +478,13 @@ export component VfmSeekBar inherits Rectangle {
             pointer-event(event) => {
                 if (event.kind == PointerEventKind.move && !self.pressed) {
                     let p = self.mouse-x / max(self.width, 1px);
+                    root.hover-x = clamp(self.mouse-x, 0px, self.width);
                     root.hovered(clamp(Theme.rtl ? 1 - p : p, 0, 1));
                 }
             }
             moved => {
                 let p = self.mouse-x / max(self.width, 1px);
+                root.hover-x = clamp(self.mouse-x, 0px, self.width);
                 if self.pressed {
                     root.position = clamp(Theme.rtl ? 1 - p : p, 0, 1);
                     root.seek-changed(root.position);
@@ -439,10 +543,10 @@ export component VfmVolumeCone inherits Rectangle {
         width: 100%; height: 100%;
         enabled: !root.disabled;
         key-pressed(event) => {
-            if (event.text == "ArrowLeft" || event.text == "ArrowDown") {
+            if (Keys.is-left(event.text) || Keys.is-down(event.text)) {
                 root.value = max(0, root.value - 0.1); root.changed(root.value); return accept;
             }
-            if (event.text == "ArrowRight" || event.text == "ArrowUp") {
+            if (Keys.is-right(event.text) || Keys.is-up(event.text)) {
                 root.value = min(1, root.value + 0.1); root.changed(root.value); return accept;
             }
             reject
@@ -489,42 +593,53 @@ export component VfmDropdown inherits Rectangle {
             font-size: Theme.text-3;
             vertical-alignment: center;
             horizontal-stretch: 1;
+            horizontal-alignment: Theme.rtl ? right : left;
+            overflow: elide;
         }
         Text { text: "⌄"; color: Theme.text-secondary; font-size: Theme.text-4; vertical-alignment: center; }
     }
 
     if root.open: Rectangle {
         y: root.height + Theme.space-1;
-        width: Theme.menu-width;
-        height: Theme.menu-row-height * root.options.length + Theme.space-2;
+        width: max(root.width, Theme.menu-width);
+        height: min(320px, Theme.menu-row-height * root.options.length + Theme.space-2);
         z: 20;
         border-radius: Theme.radius-lg;
         border-width: Theme.border-width;
         border-color: Theme.border-default;
         background: Theme.bg-elevated;
-        VerticalLayout {
-            padding: Theme.space-1;
-            spacing: 0px;
-            for option[i] in root.options: Rectangle {
-                height: Theme.menu-row-height;
-                border-radius: Theme.radius-md;
-                background: i == root.current-index ? Theme.accent-soft : (row.has-hover ? Theme.bg-surface : transparent);
-                HorizontalLayout {
-                    padding-left: Theme.space-3;
-                    Text {
-                        text: option;
-                        color: i == root.current-index ? Theme.accent : Theme.text-body;
-                        font-family: Theme.font;
-                        font-size: Theme.text-3;
-                        vertical-alignment: center;
+        Flickable {
+            width: 100%; height: 100%;
+            content-height: option-layout.preferred-height;
+            option-layout := VerticalLayout {
+                width: parent.width;
+                padding: Theme.space-1;
+                spacing: 0px;
+                for option[i] in root.options: Rectangle {
+                    height: Theme.menu-row-height;
+                    border-radius: Theme.radius-md;
+                    background: i == root.current-index ? Theme.accent-soft : (row.has-hover ? Theme.bg-surface : transparent);
+                    HorizontalLayout {
+                        padding-left: Theme.space-3;
+                        padding-right: Theme.space-3;
+                        Text {
+                            text: option;
+                            color: i == root.current-index ? Theme.accent : Theme.text-body;
+                            font-family: Theme.font;
+                            font-size: Theme.text-3;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            horizontal-alignment: Theme.rtl ? right : left;
+                            overflow: elide;
+                        }
                     }
-                }
-                row := TouchArea {
-                    width: 100%; height: 100%;
-                    clicked => {
-                        root.current-index = i;
-                        root.selected(i);
-                        root.open = false;
+                    row := TouchArea {
+                        width: 100%; height: 100%;
+                        clicked => {
+                            root.current-index = i;
+                            root.selected(i);
+                            root.open = false;
+                        }
                     }
                 }
             }
@@ -534,8 +649,14 @@ export component VfmDropdown inherits Rectangle {
     focus := FocusScope {
         width: 100%; height: 100%;
         key-pressed(event) => {
-            if (event.text == " " || event.text == "Enter") { root.open = !root.open; return accept; }
-            if (event.text == "Escape") { root.open = false; return accept; }
+            if (event.text == " " || Keys.is-enter(event.text)) { root.open = !root.open; return accept; }
+            if (Keys.is-escape(event.text)) { root.open = false; return accept; }
+            if (root.open && Keys.is-down(event.text)) {
+                root.current-index = min(root.current-index + 1, root.options.length - 1); return accept;
+            }
+            if (root.open && Keys.is-up(event.text)) {
+                root.current-index = max(root.current-index - 1, 0); return accept;
+            }
             reject
         }
         touch := TouchArea {
@@ -660,7 +781,7 @@ export component VfmListRow inherits Rectangle {
         width: 100%; height: 100%;
         enabled: !root.disabled;
         key-pressed(event) => {
-            if (event.text == " " || event.text == "Enter") { root.clicked(); return accept; }
+            if (event.text == " " || Keys.is-enter(event.text)) { root.clicked(); return accept; }
             reject
         }
         touch := TouchArea {
@@ -702,7 +823,8 @@ export component VfmCard inherits Rectangle {
             }
             Rectangle {
                 y: parent.height - Theme.focus-width;
-                width: root.progress * parent.width;
+                x: Theme.rtl ? parent.width - self.width : 0px;
+                width: clamp(root.progress, 0, 1) * parent.width;
                 height: Theme.focus-width;
                 background: Theme.accent;
             }
@@ -737,13 +859,14 @@ export component VfmGridItem inherits Rectangle {
     in property <float> progress: 0;
     in property <bool> selected: false;
     callback clicked();
+    callback double-clicked();
 
     width: Theme.thumbnail-width;
     height: Theme.thumbnail-height + Theme.space-6;
     border-radius: Theme.radius-md;
     background: root.selected ? Theme.accent-soft : (touch.has-hover ? Theme.bg-elevated : Theme.bg-surface);
-    border-width: root.selected ? Theme.focus-width : Theme.border-width;
-    border-color: root.selected ? Theme.accent : Theme.border-subtle;
+    border-width: root.selected || focus.has-focus ? Theme.focus-width : Theme.border-width;
+    border-color: root.selected ? Theme.accent : (focus.has-focus ? Theme.focus-ring : Theme.border-subtle);
 
     VerticalLayout {
         padding: Theme.space-1;
@@ -755,7 +878,8 @@ export component VfmGridItem inherits Rectangle {
             clip: true;
             Rectangle {
                 y: parent.height - Theme.focus-width;
-                width: root.progress * parent.width;
+                x: Theme.rtl ? parent.width - self.width : 0px;
+                width: clamp(root.progress, 0, 1) * parent.width;
                 height: Theme.focus-width;
                 background: Theme.accent;
             }
@@ -770,9 +894,18 @@ export component VfmGridItem inherits Rectangle {
         }
     }
 
-    touch := TouchArea {
+    focus := FocusScope {
         width: 100%; height: 100%;
-        clicked => { root.clicked(); }
+        key-pressed(event) => {
+            if Keys.is-enter(event.text) { root.double-clicked(); return accept; }
+            if event.text == " " { root.clicked(); return accept; }
+            reject
+        }
+        touch := TouchArea {
+            width: 100%; height: 100%;
+            clicked => { root.clicked(); }
+            double-clicked => { root.double-clicked(); }
+        }
     }
 }
 
@@ -782,60 +915,78 @@ export component VfmContextMenu inherits Rectangle {
     in property <[image]> icons;
     in property <bool> show: false;
     in property <int> item-count;
+    in property <length> menu-max-height: 480px;
     callback item-clicked(int);
 
     width: Theme.menu-width;
-    height: root.item-count * Theme.menu-row-height + Theme.space-2;
+    height: min(root.menu-max-height, root.item-count * Theme.menu-row-height + Theme.space-2);
     border-radius: Theme.radius-lg;
     border-width: Theme.border-width;
     border-color: Theme.border-default;
     background: Theme.bg-elevated;
     visible: root.show;
     z: 30;
+    clip: true;
 
-    VerticalLayout {
-        padding: Theme.space-1;
-        spacing: 0px;
-        for item[i] in root.items: Rectangle {
-            height: Theme.menu-row-height;
-            border-radius: Theme.radius-md;
-            background: (i + 1 < root.item-count && Math.mod(i + 1, 4) == 0) ? transparent
-                : (row.has-hover ? Theme.accent-soft : transparent);
-            HorizontalLayout {
-                padding-left: Theme.space-3;
-                padding-right: Theme.space-3;
-                spacing: Theme.space-2;
-                if i < root.icons.length: Image {
-                    width: Theme.icon-size-sm;
-                    height: Theme.icon-size-sm;
-                    source: root.icons[i];
+    menu-flick := Flickable {
+        width: 100%; height: 100%;
+        content-height: menu-layout.preferred-height;
+        menu-layout := VerticalLayout {
+            width: parent.width;
+            padding: Theme.space-1;
+            spacing: 0px;
+            for item[i] in root.items: Rectangle {
+                height: Theme.menu-row-height;
+                border-radius: Theme.radius-md;
+                background: (i + 1 < root.item-count && Math.mod(i + 1, 4) == 0) ? transparent
+                    : (touch.has-hover ? Theme.accent-soft : transparent);
+                HorizontalLayout {
+                    padding-left: Theme.space-3;
+                    padding-right: Theme.space-3;
+                    spacing: Theme.space-2;
+                    if i < root.icons.length: Image {
+                        width: Theme.icon-size-sm;
+                        height: Theme.icon-size-sm;
+                        source: root.icons[i];
+                    }
+                    Text {
+                        text: item;
+                        color: touch.has-hover ? Theme.accent : Theme.text-body;
+                        font-family: Theme.font;
+                        font-size: Theme.text-3;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: i < root.shortcuts.length ? root.shortcuts[i] : "";
+                        color: Theme.text-secondary;
+                        font-family: Theme.font;
+                        font-size: Theme.text-2;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
-                Text {
-                    text: item;
-                    color: row.has-hover ? Theme.accent : Theme.text-body;
-                    font-family: Theme.font;
-                    font-size: Theme.text-3;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
+                if i + 1 < root.item-count && Math.mod(i + 1, 4) == 0: Rectangle {
+                    x: Theme.space-2;
+                    y: parent.height - Theme.border-width;
+                    width: parent.width - Theme.space-4;
+                    height: Theme.border-width;
+                    background: Theme.border-subtle;
                 }
-                Text {
-                    text: i < root.shortcuts.length ? root.shortcuts[i] : "";
-                    color: Theme.text-secondary;
-                    font-family: Theme.font;
-                    font-size: Theme.text-2;
-                    vertical-alignment: center;
+                row := FocusScope {
+                    width: 100%; height: 100%;
+                    key-pressed(event) => {
+                        if (Keys.is-enter(event.text) || event.text == " ") { root.item-clicked(i); return accept; }
+                        reject
+                    }
+                    touch := TouchArea {
+                        width: 100%; height: 100%;
+                        mouse-cursor: pointer;
+                        clicked => { root.item-clicked(i); }
+                    }
                 }
-            }
-            if i + 1 < root.item-count && Math.mod(i + 1, 4) == 0: Rectangle {
-                x: Theme.space-2;
-                y: parent.height - Theme.border-width;
-                width: parent.width - Theme.space-4;
-                height: Theme.border-width;
-                background: Theme.border-subtle;
-            }
-            row := TouchArea {
-                width: 100%; height: 100%;
-                clicked => { root.item-clicked(i); }
             }
         }
     }
@@ -855,14 +1006,22 @@ export component VfmDialog inherits Rectangle {
     visible: root.show;
     z: 40;
 
+    TouchArea {
+        width: 100%; height: 100%;
+        clicked => { root.secondary(); }
+    }
     Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
         width: min(Theme.dialog-width, parent.width - Theme.space-7);
-        height: Theme.thumbnail-height + Theme.space-6;
+        height: min(300px, parent.height - Theme.space-6);
         border-radius: Theme.radius-xl;
         background: Theme.bg-elevated;
         border-width: Theme.border-width;
         border-color: Theme.border-default;
+        TouchArea { width: 100%; height: 100%; }
         VerticalLayout {
+            width: 100%; height: 100%;
             padding: Theme.space-5;
             spacing: Theme.space-3;
             Text {
@@ -871,6 +1030,9 @@ export component VfmDialog inherits Rectangle {
                 font-family: Theme.font;
                 font-size: Theme.text-6;
                 font-weight: 600;
+                height: Theme.text-6 * Theme.line-height;
+                horizontal-alignment: Theme.rtl ? right : left;
+                overflow: elide;
             }
             Text {
                 text: root.body;
@@ -878,10 +1040,13 @@ export component VfmDialog inherits Rectangle {
                 font-family: Theme.font;
                 font-size: Theme.text-3;
                 wrap: word-wrap;
-                horizontal-stretch: 1;
+                vertical-stretch: 1;
+                vertical-alignment: top;
+                horizontal-alignment: Theme.rtl ? right : left;
             }
             HorizontalLayout {
                 spacing: Theme.space-2;
+                height: Theme.control-height-md;
                 alignment: Theme.rtl ? LayoutAlignment.start : LayoutAlignment.end;
                 VfmButton { text: root.secondary-text; clicked => { root.secondary(); } }
                 VfmButton { text: root.primary-text; primary: true; clicked => { root.primary(); } }
@@ -898,7 +1063,8 @@ export component VfmSidebarPanel inherits Rectangle {
     callback item-clicked(int);
 
     width: Theme.menu-width;
-    height: root.item-count * Theme.menu-row-height + Theme.control-height-lg + Theme.space-4;
+    height: Theme.control-height-md + Theme.space-4
+        + root.item-count * (Theme.menu-row-height + Theme.space-1);
     border-radius: Theme.radius-lg;
     background: Theme.bg-surface;
     border-width: Theme.border-width;
@@ -930,6 +1096,7 @@ export component VfmSidebarPanel inherits Rectangle {
                     font-size: Theme.text-3;
                     vertical-alignment: center;
                     horizontal-alignment: Theme.rtl ? right : left;
+                    overflow: elide;
                 }
             }
             row := TouchArea {
@@ -980,6 +1147,14 @@ export component VfmScrollBar inherits Rectangle {
 export component VfmSearchField inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder;
+    // Raised by an app-level shortcut (Ctrl+F) to drop the caret into this field.
+    in property <bool> focus-request: false;
+    out property <bool> field-focused <=> input.has-focus;
+    changed focus-request => {
+        if self.focus-request {
+            input.focus();
+        }
+    }
     height: Theme.control-height-md;
     border-radius: Theme.radius-md;
     border-width: input.has-focus ? Theme.focus-width : Theme.border-width;
@@ -1010,6 +1185,7 @@ export component VfmSearchField inherits Rectangle {
                 font-size: Theme.text-3;
                 vertical-alignment: center;
                 horizontal-alignment: Theme.rtl ? right : left;
+                overflow: elide;
             }
         }
         if root.text != "": Rectangle {

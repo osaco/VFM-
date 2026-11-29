@@ -133,11 +133,23 @@ pub struct AudioTrackInfo {
     pub bitrate: u32,
 }
 
+/// One embedded subtitle stream: a live track id plus the language/description tags the
+/// container carries. Used to offer a real language choice in the sidebar.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SubtitleTrackInfo {
+    pub id: i32,
+    /// The stream's codec fourcc, e.g. `"srt "`; the sidebar shows it as the embedded format.
+    pub codec: u32,
+    pub language: String,
+    pub description: String,
+}
+
 /// Stream layout of a parsed media file.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TrackSummary {
     pub video: Option<VideoTrackInfo>,
     pub audio: Vec<AudioTrackInfo>,
+    pub subtitles: Vec<SubtitleTrackInfo>,
 }
 
 /// A loaded libVLC instance. Keeps both DLLs resident via `Arc<VlcApi>`.
@@ -281,7 +293,10 @@ impl Media {
         if trimmed.is_empty() {
             return Ok(());
         }
-        let c = CString::new(trimmed).map_err(|_| VlcError::InvalidMediaPath)?;
+        // libVLC only honours an option as an input option when it is prefixed with ':'
+        // (VLC_INPUT_OPTION_TRUSTED); without it unknown input options are dropped.
+        let trusted = format!(":{trimmed}");
+        let c = CString::new(trusted).map_err(|_| VlcError::InvalidMediaPath)?;
         // SAFETY: live media handle; libVLC copies the string before returning.
         unsafe { (self.api.media_add_option)(self.handle, c.as_ptr()) };
         Ok(())
@@ -416,6 +431,25 @@ fn read_tracks(api: &VlcApi, handle: *mut c_void, parse_if_empty: bool) -> Track
             // `libvlc_track_type_t` is zero-based: 0 = audio, 1 = video, 2 = text.
             // (Off-by-one here reads a video track as audio, so `tracks.video` is always None
             // and every file is mistaken for audio-only — it also hides the real frame size.)
+            2 => {
+                // SAFETY: both pointers are either NULL or NUL-terminated strings owned by
+                // the track entry, which lives until `media_tracks_release` below.
+                let text = |ptr: *mut std::ffi::c_char| -> String {
+                    if ptr.is_null() {
+                        String::new()
+                    } else {
+                        unsafe { CStr::from_ptr(ptr) }
+                            .to_string_lossy()
+                            .into_owned()
+                    }
+                };
+                summary.subtitles.push(SubtitleTrackInfo {
+                    id: track.id,
+                    codec: track.codec,
+                    language: text(track.language),
+                    description: text(track.description),
+                });
+            }
             0 if !track.specific.is_null() => {
                 let audio = unsafe { &*(track.specific as *const sys::AudioTrack) };
                 summary.audio.push(AudioTrackInfo {
@@ -811,6 +845,14 @@ impl MediaPlayer {
         let head = unsafe { (self.api.video_get_spu_description)(self.handle) };
         read_track_descriptions(&self.api, head)
     }
+    /// Embedded subtitle streams of the current media, with their language tags.
+    ///
+    /// The live `spu` description list only carries display names, so the language tag comes
+    /// from the parsed track list instead; an empty result means "no embedded subtitles".
+    pub fn subtitle_track_languages(&self) -> Vec<SubtitleTrackInfo> {
+        self.media_tracks().subtitles
+    }
+
     pub fn video_track_count(&self) -> i32 {
         unsafe { (self.api.video_get_track_count)(self.handle) }
     }
@@ -868,6 +910,35 @@ impl MediaPlayer {
             // libVLC does not retain the reference; release after the call returns.
             unsafe { (self.api.equalizer_release)(eq) };
         }
+        if rc != 0 {
+            Err(VlcError::InstanceFailed(format!(
+                "set_equalizer returned {rc}"
+            )))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Apply a custom 10-band equalizer: `preamp_db` plus one gain per band in dB.
+    ///
+    /// libVLC's equalizer has 10 bands at fixed frequencies (31 Hz … 16 kHz); gains outside
+    /// ±20 dB are clamped instead of failing so a stray slider value cannot mute the track.
+    /// The equalizer instance is released after the call, matching `set_equalizer_preset`.
+    pub fn set_equalizer_bands(&self, preamp_db: f32, bands_db: &[f32]) -> Result<(), VlcError> {
+        let eq = unsafe { (self.api.equalizer_new)() };
+        if eq.is_null() {
+            return Err(VlcError::InstanceFailed(
+                "equalizer_new returned null".into(),
+            ));
+        }
+        unsafe {
+            (self.api.equalizer_set_preamp)(eq, preamp_db.clamp(-20.0, 20.0));
+            for (band, gain) in bands_db.iter().take(10).enumerate() {
+                (self.api.equalizer_set_amp_at_index)(eq, gain.clamp(-20.0, 20.0), band as u32);
+            }
+        }
+        let rc = unsafe { (self.api.player_set_equalizer)(self.handle, eq) };
+        unsafe { (self.api.equalizer_release)(eq) };
         if rc != 0 {
             Err(VlcError::InstanceFailed(format!(
                 "set_equalizer returned {rc}"

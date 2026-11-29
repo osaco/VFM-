@@ -2,6 +2,7 @@
 // No HWND child window => no airspace problem. Styling and strings come from Phase 2 globals.
 
 import { Theme } from "theme.slint";
+import { Keys } from "components.slint";
 import { Strings } from "strings.slint";
 
 export component AppWindow inherits Window {
@@ -36,9 +37,9 @@ export component AppWindow inherits Window {
             if (event.text == " " || event.text == "Space") { root.toggle-play(); return accept; }
             if (event.text == "m" || event.text == "M") { root.volume-changed(root.volume-level == 0 ? 100 : 0); return accept; }
             if (event.text == "f" || event.text == "F") { root.toggle-fullscreen(); return accept; }
-            if (event.text == "ArrowLeft") { root.seek-changed(max(0, root.seek-position - 0.02)); return accept; }
-            if (event.text == "ArrowRight") { root.seek-changed(min(1, root.seek-position + 0.02)); return accept; }
-            if (event.text == "Escape") { return accept; }
+            if (Keys.is-left(event.text)) { root.seek-changed(max(0, root.seek-position - 0.02)); return accept; }
+            if (Keys.is-right(event.text)) { root.seek-changed(min(1, root.seek-position + 0.02)); return accept; }
+            if (Keys.is-escape(event.text)) { return accept; }
             reject
         }
 

@@ -7,14 +7,14 @@
 
 use clap::Parser;
 use slint::{
-    ComponentHandle, DataTransfer, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode,
-    VecModel,
+    ComponentHandle, DataTransfer, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
+    Timer, TimerMode, VecModel,
 };
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use vfm_core::open_media;
 use vfm_core::{
@@ -141,25 +141,224 @@ fn opens_library_by_default(args: &Args) -> bool {
 ///
 /// This is the only place track names are produced: the list length and ids come from the
 /// engine, so a file with no subtitle track shows an empty list instead of an invented one.
+/// Subtitle-language dropdown rows: the display label and the track id it selects.
+type SubtitleLanguages = Mutex<Vec<(String, i32)>>;
+
+/// The ten fixed libVLC equalizer bands, named by their centre frequency.
+const EQ_BAND_NAMES: [&str; 10] = [
+    "31 Hz", "62 Hz", "125 Hz", "250 Hz", "500 Hz", "1 kHz", "2 kHz", "4 kHz", "8 kHz", "16 kHz",
+];
+
+fn s(value: impl ToString) -> SharedString {
+    SharedString::from(value.to_string())
+}
+
+/// A text-track fourcc rendered as text (`"srt "` → `"SRT"`); empty when it is not ASCII.
+fn fourcc_label(codec: u32) -> String {
+    let bytes = codec.to_le_bytes();
+    if bytes.iter().all(|b| b.is_ascii_graphic() || *b == b' ') {
+        String::from_utf8_lossy(&bytes).trim().to_uppercase()
+    } else {
+        String::new()
+    }
+}
+
+/// One row per language actually present in the media, plus the leading "Auto" row.
+///
+/// A container can carry two subtitle tracks in the same language; only the first is offered
+/// because the dropdown selects a language, not a stream. No language tag means the row is
+/// omitted rather than invented — the track dropdown still lists that stream.
+fn subtitle_language_choices(
+    tracks: &[vlc_wrapper::SubtitleTrackInfo],
+    current: i32,
+) -> (Vec<SharedString>, Vec<(String, i32)>, i32) {
+    let auto = i18n::translate(i18n::ui_language(), "sidebar.subtitle.language-auto");
+    let mut list: Vec<(String, i32)> = vec![(auto.to_string(), -1)];
+    for track in tracks {
+        let label = track.language.trim().to_uppercase();
+        if label.is_empty() || list.iter().any(|(existing, _)| *existing == label) {
+            continue;
+        }
+        list.push((label, track.id));
+    }
+    let selected = list
+        .iter()
+        .position(|(_, id)| current >= 0 && *id == current)
+        .map(|index| index as i32)
+        .unwrap_or(0);
+    let labels = list.iter().map(|(label, _)| s(label)).collect();
+    (labels, list, selected)
+}
+
+fn refresh_subtitle_languages(
+    ui: &PlayerWindow,
+    player: &MediaPlayer,
+    store: &SubtitleLanguages,
+) -> i32 {
+    let (labels, list, selected) =
+        subtitle_language_choices(&player.subtitle_track_languages(), player.subtitle_track());
+    ui.set_subtitle_language_options(ModelRc::new(VecModel::from(labels)));
+    *store.lock().unwrap() = list;
+    selected
+}
+
+/// The embedded track's format read-out, or an em dash when no text track is selected.
+fn subtitle_format_label(player: &MediaPlayer) -> SharedString {
+    let current = player.subtitle_track();
+    if current < 0 {
+        return s("—");
+    }
+    let label = player
+        .subtitle_track_languages()
+        .iter()
+        .find(|track| track.id == current)
+        .map(|track| fourcc_label(track.codec))
+        .unwrap_or_default();
+    if label.is_empty() {
+        s("—")
+    } else {
+        s(&label)
+    }
+}
+
+fn push_eq_bands(ui: &PlayerWindow, gains: &[f32; 10]) {
+    let rows: Vec<EqBandRow> = EQ_BAND_NAMES
+        .iter()
+        .zip(gains)
+        .map(|(name, db)| EqBandRow {
+            name: s(name),
+            value: presets_ui::eq_gain_slider(*db),
+            label: s(format!("{db:+.1} dB")),
+        })
+        .collect();
+    ui.set_eq_bands(ModelRc::new(VecModel::from(rows)));
+}
+
 fn refresh_track_models(
     ui: &PlayerWindow,
     player: &MediaPlayer,
     audio: &Mutex<subtitles_ui::TrackList>,
     subtitles: &Mutex<subtitles_ui::TrackList>,
+    languages: &SubtitleLanguages,
 ) {
     let a = subtitles_ui::live_tracks(
         &player.audio_track_descriptions(),
         "Audio",
         player.audio_track(),
     );
-    let s = subtitles_ui::live_tracks(
+    let subs = subtitles_ui::live_tracks(
         &player.subtitle_track_descriptions(),
         "Sub",
         player.subtitle_track(),
     );
     *audio.lock().unwrap() = a.clone();
-    *subtitles.lock().unwrap() = s.clone();
-    subtitles_ui::push_track_names(ui, &a, &s);
+    *subtitles.lock().unwrap() = subs.clone();
+    subtitles_ui::push_track_names(ui, &a, &subs);
+
+    // Sidebar mirrors: the popover has no "Off" row, the dropdown does, hence the +1.
+    let mut options = vec![s(i18n::translate(
+        i18n::ui_language(),
+        "sidebar.subtitle.track-off",
+    ))];
+    options.extend(subs.names.iter().cloned());
+    ui.set_subtitle_track_options(ModelRc::new(VecModel::from(options)));
+    let language_index = refresh_subtitle_languages(ui, player, languages);
+    let mut state = ui.get_sidebar_state();
+    state.subtitle_track_index = if subs.names.is_empty() {
+        0
+    } else {
+        subs.current_index + 1
+    };
+    state.subtitle_language_index = language_index;
+    state.subtitle_format_label = subtitle_format_label(player);
+    ui.set_sidebar_state(state);
+}
+
+thread_local! {
+    /// Decoded seek thumbnails, keyed by cache file. `slint::Image` is neither `Send` nor
+    /// `Sync`, so this lives on the UI thread and the worker only ever hands back a path.
+    /// Without it every hover event re-read and re-decoded the PNG from disk.
+    static SEEK_THUMB_IMAGES: RefCell<std::collections::HashMap<PathBuf, Image>> =
+        RefCell::new(std::collections::HashMap::new());
+}
+
+/// Decode a cached thumbnail once and reuse it. Returns None if the file cannot be read.
+fn decode_cached(path: &Path) -> Option<Image> {
+    SEEK_THUMB_IMAGES.with(|map| {
+        let mut map = map.borrow_mut();
+        if let Some(img) = map.get(path) {
+            return Some(img.clone());
+        }
+        let img = Image::load_from_path(path).ok()?;
+        // A 480x270 RGBA frame is ~0.5 MB; 32 buckets per file stays well under that budget.
+        if map.len() >= 512 {
+            map.clear();
+        }
+        map.insert(path.to_path_buf(), img.clone());
+        Some(img)
+    })
+}
+
+/// The single shortcut router, shared by every window that can receive keys.
+type HotkeyRouter = Rc<dyn Fn(slint::SharedString, bool, bool, bool, bool) -> bool>;
+
+/// Library actions the shortcut router needs, reachable from either window.
+///
+/// The player and the library are separate Slint windows, so the bindings that belong to the
+/// library have to be applied to the right window and bring it forward, rather than each
+/// window growing its own half-implementation.
+struct LibNav {
+    lib: slint::Weak<LibraryWindow>,
+    ui: slint::Weak<PlayerWindow>,
+    controller: Arc<Mutex<library_ui::LibraryController>>,
+    db: Rc<LibraryStore>,
+}
+
+impl LibNav {
+    /// Bring the library forward, leaving the player hidden.
+    fn shown(&self) -> Option<LibraryWindow> {
+        let w = self.lib.upgrade()?;
+        library_ui::push_rows(&w, &self.controller.lock().unwrap());
+        w.window().show().ok();
+        if let Some(u) = self.ui.upgrade() {
+            u.window().hide().ok();
+        }
+        Some(w)
+    }
+
+    /// `Search`: open the library and put the caret in its search field.
+    fn search(&self) -> bool {
+        let Some(w) = self.shown() else {
+            return false;
+        };
+        w.set_focus_search(true);
+        true
+    }
+
+    /// `Back`: step the section history, opening the library if the player was showing.
+    fn back(&self) -> bool {
+        let section = self.controller.lock().unwrap().nav.back();
+        self.apply_step(section)
+    }
+
+    fn forward(&self) -> bool {
+        let section = self.controller.lock().unwrap().nav.forward();
+        self.apply_step(section)
+    }
+
+    fn apply_step(&self, section: Option<library_ui::Section>) -> bool {
+        let Some(section) = section else {
+            return false;
+        };
+        let Some(w) = self.shown() else {
+            return false;
+        };
+        if let Err(e) = library_ui::apply_section(&w, &self.db, &self.controller, section, false) {
+            eprintln!("library history navigation failed: {e}");
+            return false;
+        }
+        true
+    }
 }
 
 /// Headless producer for the seek-bar hover thumbnails. The hover callback reads the cache;
@@ -172,6 +371,8 @@ struct SeekGrabber {
     active: Arc<Mutex<Option<(PathBuf, i64, vfm_core::GrabCancellation)>>>,
     /// Guards against showing a frame from the file the user just left.
     current: Arc<Mutex<PathBuf>>,
+    /// Bucket the pointer is over right now, so a late frame cannot pop over a different one.
+    hovering: Arc<Mutex<Option<(PathBuf, i64)>>>,
 }
 
 impl SeekGrabber {
@@ -180,7 +381,25 @@ impl SeekGrabber {
             cache,
             active: Arc::new(Mutex::new(None)),
             current,
+            hovering: Arc::new(Mutex::new(None)),
         }
+    }
+
+    fn set_hovering(&self, media: &Path, bucket: i64) {
+        *self.hovering.lock().unwrap() = Some((media.to_path_buf(), bucket));
+    }
+
+    fn clear_hovering(&self) {
+        *self.hovering.lock().unwrap() = None;
+    }
+
+    /// Whether the pointer is still over the bucket that produced `path`'s frame.
+    fn is_still_hovering(&self, media: &Path, bucket: i64) -> bool {
+        self.hovering
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(p, t)| p == media && *t == bucket)
     }
 
     fn request(&self, media: PathBuf, time_ms: i64, ui: slint::Weak<PlayerWindow>) {
@@ -221,7 +440,12 @@ impl SeekGrabber {
                         return;
                     }
                     let Some(u) = ui.upgrade() else { return };
-                    if let Ok(img) = Image::load_from_path(&path) {
+                    // The pointer may have moved to another bucket, or left the bar, while
+                    // this frame was being grabbed.
+                    if !this.is_still_hovering(&media, time_ms) {
+                        return;
+                    }
+                    if let Some(img) = decode_cached(&path) {
                         u.set_seek_thumbnail(img);
                         u.set_seek_thumbnail_show(true);
                     }
@@ -317,6 +541,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::env::set_var("SLINT_BACKEND", "winit-software");
     }
     let mut args = Args::parse();
+
     crash::install();
     if let Some(dir) = &args.data_dir {
         crash::set_dir(dir.clone());
@@ -411,7 +636,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(e.into());
     }
     let db_path = data_dir.join("library.sqlite");
-    let db = LibraryStore::open(&db_path)?;
+    // One connection shared by every handler. Each closure used to call `LibraryStore::open`
+    // for itself, which opened 15 extra SQLite connections at startup and re-ran the WAL and
+    // schema-migration pragmas for each. `Rc`, not `Arc`: `rusqlite::Connection` is neither
+    // `Send` nor `Sync`, and every reader here is a Slint callback on the UI thread.
+    let db = Rc::new(LibraryStore::open(&db_path)?);
 
     if let Some(seconds) = args.engine_test {
         return engine_test(&args, &settings, &db, seconds, &data_dir);
@@ -588,6 +817,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ---- Phase 6: sidebar state and preset resolution for the first item ----
     ui.set_sidebar_state(presets_ui::default_state());
     presets_ui::push_options(&ui, startup_language);
+    push_eq_bands(&ui, &[0.0; 10]);
 
     // Live track lists shared by the popover callbacks and the ticker. Keeping the libVLC ids
     // beside the display names means a popover row selects the real track even when ids are
@@ -596,6 +826,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Arc::new(Mutex::new(subtitles_ui::TrackList::default()));
     let subtitle_track_list: Arc<Mutex<subtitles_ui::TrackList>> =
         Arc::new(Mutex::new(subtitles_ui::TrackList::default()));
+    let subtitle_languages: Arc<SubtitleLanguages> = Arc::new(Mutex::new(Vec::new()));
+    // Live equalizer gains in dB, one per fixed libVLC band. Zero is a flat response.
+    let eq_gains: Arc<Mutex<[f32; 10]>> = Arc::new(Mutex::new([0.0; 10]));
 
     // Audio output devices: enumerate once in the background (the WASAPI enum can block a
     // moment) and feed the sidebar dropdown. Index 0 is always "System default".
@@ -703,20 +936,56 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         library_ui::push_rows(win, &c);
     }
 
+    /// Move the library to `section`, recording it as a history step and syncing the sidebar
+    /// highlight, the breadcrumb and the network panel to it.
+    fn goto_section(
+        win: &LibraryWindow,
+        db: &LibraryStore,
+        controller: &Arc<Mutex<library_ui::LibraryController>>,
+        section: library_ui::Section,
+        record: bool,
+    ) {
+        if let Err(e) = library_ui::apply_section(win, db, controller, section, record) {
+            eprintln!("library navigation failed: {e}");
+        }
+    }
+
     // Section navigation.
     {
         let lib_w = lib.as_weak();
         let controller = Arc::clone(&lib_controller);
-        let db = LibraryStore::open(&data_dir.join("library.sqlite"))?;
+        let db = Rc::clone(&db);
         lib.on_sidebar_clicked(move |index| {
             let Some(w) = lib_w.upgrade() else { return };
-            controller.lock().unwrap().section = library_ui::Section::from_index(index);
-            refresh_lib(&w, &db, &controller);
-            if index == 3 {
-                w.set_show_network_form(true);
-                w.set_input_mode(3);
-            } else {
-                w.set_show_network_form(false);
+            goto_section(
+                &w,
+                &db,
+                &controller,
+                library_ui::Section::from_index(index),
+                true,
+            );
+        });
+    }
+    // Back / forward walk the sections the user actually opened.
+    {
+        let lib_w = lib.as_weak();
+        let controller = Arc::clone(&lib_controller);
+        let db_back = Rc::clone(&db);
+        lib.on_back(move || {
+            let Some(w) = lib_w.upgrade() else { return };
+            let step = controller.lock().unwrap().nav.back();
+            if let Some(section) = step {
+                goto_section(&w, &db_back, &controller, section, false);
+            }
+        });
+        let lib_w = lib.as_weak();
+        let controller = Arc::clone(&lib_controller);
+        let db_fwd = Rc::clone(&db);
+        lib.on_forward(move || {
+            let Some(w) = lib_w.upgrade() else { return };
+            let step = controller.lock().unwrap().nav.forward();
+            if let Some(section) = step {
+                goto_section(&w, &db_fwd, &controller, section, false);
             }
         });
     }
@@ -724,7 +993,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let lib_w = lib.as_weak();
         let controller = Arc::clone(&lib_controller);
-        let db = LibraryStore::open(&data_dir.join("library.sqlite"))?;
+        let db = Rc::clone(&db);
         lib.on_search_changed(move |text| {
             let Some(w) = lib_w.upgrade() else { return };
             controller.lock().unwrap().query = text.into();
@@ -735,7 +1004,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let lib_w = lib.as_weak();
         let controller = Arc::clone(&lib_controller);
-        let db = LibraryStore::open(&data_dir.join("library.sqlite"))?;
+        let db = Rc::clone(&db);
         lib.on_sort_changed(move |index| {
             let Some(w) = lib_w.upgrade() else { return };
             let modes = [
@@ -824,7 +1093,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let lib_w = lib.as_weak();
         let controller = Arc::clone(&lib_controller);
-        let db = LibraryStore::open(&data_dir.join("library.sqlite"))?;
+        let db = Rc::clone(&db);
         lib.on_add_folder(move || {
             let Some(w) = lib_w.upgrade() else { return };
             let Some(dir) = vfm_platform::pick_folder("Add a folder to the library") else {
@@ -865,7 +1134,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let lib_w = lib.as_weak();
         let controller = Arc::clone(&lib_controller);
-        let db = LibraryStore::open(&data_dir.join("library.sqlite"))?;
+        let db = Rc::clone(&db);
         lib.on_submit_path(move |text| {
             let Some(w) = lib_w.upgrade() else { return };
             let text = text.trim();
@@ -914,7 +1183,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let lib_w = lib.as_weak();
         let controller = Arc::clone(&lib_controller);
-        let db = LibraryStore::open(&data_dir.join("library.sqlite"))?;
+        let db = Rc::clone(&db);
         lib.on_pin_row(move |index| {
             let Some(w) = lib_w.upgrade() else { return };
             if let Err(e) = controller.lock().unwrap().toggle_pin(&db, index as usize) {
@@ -1045,21 +1314,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Back / forward use the library controller's section history via a simple stack kept
     // in the widget's section property; delegate to sidebar by cycling for now.
-    {
-        let lib_w = lib.as_weak();
-        lib.on_back(move || {
-            if let Some(w) = lib_w.upgrade() {
-                let i = (w.get_sidebar_index() - 1).max(0);
-                w.set_sidebar_index(i);
-            }
-        });
-        let lib_w = lib.as_weak();
-        lib.on_forward(move || {
-            if let Some(w) = lib_w.upgrade() {
-                w.set_sidebar_index((w.get_sidebar_index() + 1).min(7));
-            }
-        });
-    }
     // Open player / close library.
     {
         let lib_w = lib.as_weak();
@@ -1096,7 +1350,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let lib_w = lib.as_weak();
         let ui_w = ui.as_weak();
         let controller = Arc::clone(&lib_controller);
-        let db = LibraryStore::open(&data_dir.join("library.sqlite"))?;
+        let db = Rc::clone(&db);
         ui.on_open_library(move || {
             let Some(l) = lib_w.upgrade() else { return };
             refresh_lib(&l, &db, &controller);
@@ -1133,6 +1387,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .into(),
     );
     ui.set_volume_level(player.volume().clamp(0, 100));
+    ui.set_muted(player.volume() == 0);
 
     let telemetry = Arc::new(Mutex::new(TelemetryAccumulator::new()));
 
@@ -1246,6 +1501,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             p.set_volume(v);
             if let Some(u) = ui_weak.upgrade() {
                 u.set_volume_level(v);
+                u.set_muted(v == 0);
             }
         });
     }
@@ -1261,15 +1517,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let tooltip = format_timecode(time_ms);
             let bucket = vfm_core::bucket_position(pos, len, 32);
             let media = current.lock().unwrap().clone();
+            grabber.set_hovering(&media, bucket);
             if let Some(u) = ui_weak.upgrade() {
+                // The timecode always shows while hovering, even before a frame exists, so
+                // the card never collapses to the empty box it used to be.
                 u.set_seek_tooltip(tooltip.into());
                 let cached = grabber.cache.get(&media, bucket);
-                if let Some(thumb) = cached {
-                    if let Ok(img) = slint::Image::load_from_path(&thumb) {
+                let shown = cached
+                    .as_ref()
+                    .and_then(|path| decode_cached(path))
+                    .map(|img| {
                         u.set_seek_thumbnail(img);
                         u.set_seek_thumbnail_show(true);
-                    }
-                } else {
+                    })
+                    .is_some();
+                if !shown {
                     u.set_seek_thumbnail_show(false);
                     if len > 0 && !media.as_os_str().is_empty() {
                         grabber.request(media, bucket, ui_weak.clone());
@@ -1279,10 +1541,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
-        // Leaving the seek bar removes the tooltip and the preview thumbnail. Without this the
-        // preview stayed frozen over the picture long after the pointer had moved away.
+        // Leaving the seek bar removes the preview card outright. Without this the preview
+        // stayed frozen over the picture long after the pointer had moved away.
         let ui_weak = ui.as_weak();
+        let grabber = seek_grabber.clone();
         ui.on_seek_hover_left(move || {
+            grabber.clear_hovering();
             if let Some(u) = ui_weak.upgrade() {
                 u.set_seek_thumbnail_show(false);
                 u.set_seek_tooltip("".into());
@@ -1382,6 +1646,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     {
+        let ui_weak = ui.as_weak();
+        pip.on_toggle_play(move || {
+            if let Some(u) = ui_weak.upgrade() {
+                u.invoke_toggle_play();
+            }
+        });
+    }
+    {
+        let pip_weak = pip.as_weak();
+        pip.on_toggle_fullscreen(move || {
+            if let Some(pp) = pip_weak.upgrade() {
+                let window = pp.window();
+                let next = !window.is_fullscreen();
+                window.set_fullscreen(next);
+            }
+        });
+    }
+    pip.on_canonical_combo(|text, ctrl, shift, alt| {
+        hotkeys_ui::combo_from(text.as_str(), ctrl, shift, alt)
+            .unwrap_or_default()
+            .into()
+    });
+    {
         let p = Arc::clone(&player);
         let ui_weak = ui.as_weak();
         ui.on_volume_wheeled(move |delta| {
@@ -1390,6 +1677,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let next = (u.get_volume_level() + step).clamp(0, 100);
             p.set_volume(next);
             u.set_volume_level(next);
+            u.set_muted(next == 0);
             // Wheel feedback: the percentage is language-neutral and matches the OSD style.
             u.invoke_osd(String::new().into(), format!("{next}%").into());
         });
@@ -1397,9 +1685,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let ui_weak = ui.as_weak();
         let close = |u: PlayerWindow| {
+            dismiss_player_transient(&u);
             u.set_chrome_hidden(true);
             u.set_chrome_visible(false);
-            u.set_context_menu_show(false);
         };
         ui.on_hide_ui(move || {
             if let Some(u) = ui_weak.upgrade() {
@@ -1414,9 +1702,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ui.on_toggle_queue(move || {
             if let Some(u) = ui_weak.upgrade() {
                 let next = !u.get_queue_show();
-                u.set_queue_show(next);
                 if next {
+                    dismiss_player_transient(&u);
+                    u.set_queue_show(true);
+                    u.set_chrome_pinned(true);
                     library_ui::push_queue_rows(&u, &queue_for_toggle.lock().unwrap());
+                } else {
+                    u.set_queue_show(false);
+                    u.set_chrome_pinned(false);
                 }
             }
         });
@@ -1493,25 +1786,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         {
             let ui_w = ui.as_weak();
-            ui.on_toggle_settings(move || {
-                if let Some(u) = ui_w.upgrade() {
-                    let mut state = u.get_sidebar_state();
-                    state.show = !state.show;
-                    if state.show {
-                        state.tab = 4;
-                    }
-                    u.set_sidebar_state(state);
-                }
-            });
-        }
-        {
-            let ui_w = ui.as_weak();
             ui.on_show_audio(move || {
                 if let Some(u) = ui_w.upgrade() {
+                    dismiss_player_transient(&u);
                     let mut state = u.get_sidebar_state();
                     state.show = true;
                     state.tab = 1;
                     u.set_sidebar_state(state);
+                    u.set_chrome_pinned(true);
                 }
             });
         }
@@ -1519,10 +1801,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let ui_w = ui.as_weak();
             ui.on_show_video(move || {
                 if let Some(u) = ui_w.upgrade() {
+                    dismiss_player_transient(&u);
                     let mut state = u.get_sidebar_state();
                     state.show = true;
                     state.tab = 2;
                     u.set_sidebar_state(state);
+                    u.set_chrome_pinned(true);
                 }
             });
         }
@@ -1530,10 +1814,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let ui_w = ui.as_weak();
             ui.on_show_subtitles(move || {
                 if let Some(u) = ui_w.upgrade() {
+                    dismiss_player_transient(&u);
                     let mut state = u.get_sidebar_state();
                     state.show = true;
                     state.tab = 0;
                     u.set_sidebar_state(state);
+                    u.set_chrome_pinned(true);
                 }
             });
         }
@@ -1541,6 +1827,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let ui_w = ui.as_weak();
             let p = Arc::clone(&player);
             let sc = Arc::clone(&subtitles);
+            let eq_gains = Arc::clone(&eq_gains);
             ui.on_sidebar_setting_changed(move |key, value| {
                 let Some(u) = ui_w.upgrade() else { return };
                 let mut state = u.get_sidebar_state();
@@ -1549,7 +1836,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "subtitle.delay" => {
                         state.subtitle_delay = value;
                         let updated = presets_ui::snapshot_payload(&state);
+                        // libVLC shifts its own embedded track; the overlay shifts the session.
+                        p.set_subtitle_delay_ms(updated.subtitle.delay_ms);
                         updated.apply_to_subtitle_session(&mut sc.lock().unwrap().session);
+                    }
+                    "subtitle.speed" | "subtitle.duration" => {
+                        if key == "subtitle.speed" {
+                            state.subtitle_speed = value;
+                        } else {
+                            state.subtitle_duration = value;
+                        }
+                        let updated = presets_ui::snapshot_payload(&state);
+                        updated.apply_to_subtitle_session(&mut sc.lock().unwrap().session);
+                    }
+                    "audio.preamp" => {
+                        state.eq_preamp = value;
+                        let gains = *eq_gains.lock().unwrap();
+                        let _ =
+                            p.set_equalizer_bands(presets_ui::eq_gain_db(state.eq_preamp), &gains);
                     }
                     "subtitle.size" | "subtitle.position" | "subtitle.outline" => {
                         let field = match key.as_str() {
@@ -1592,9 +1896,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = p.set_rate(presets_ui::snapshot_payload(&state).playback.speed);
                     }
                     "playback.sleep" => state.sleep_minutes = value,
+                    // Phase 4: the look is applied to the frames on their way to the UI,
+                    // so a slider changes the picture that is playing right now.
+                    "video.crop.top" => state.video_crop_top = value,
+                    "video.crop.bottom" => state.video_crop_bottom = value,
+                    "video.crop.left" => state.video_crop_left = value,
+                    "video.crop.right" => state.video_crop_right = value,
+                    "video.sharpen" => state.video_sharpen = value,
+                    "video.posterize.level" => state.video_posterize = value,
+                    "video.sepia" => state.video_sepia = value,
+                    "video.grain" => state.video_grain = value,
                     _ => {}
                 }
                 presets_ui::refresh_labels(&mut state);
+                store_video_look(&state);
                 u.set_sidebar_state(state);
             });
         }
@@ -1617,8 +1932,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         updated.apply_to_subtitle_session(&mut sc.lock().unwrap().session);
                     }
                     "subtitle.timeline" => state.subtitle_timeline = value,
-                    "audio.normalize" => state.audio_normalize = value,
-                    "audio.surround" => state.audio_surround = value,
+                    "video.posterize" => state.video_posterize_on = value,
                     "video.flip-h" => state.flip_h = value,
                     "video.flip-v" => state.flip_v = value,
                     "playback.waveform" => {
@@ -1636,6 +1950,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             let ui_w = ui.as_weak();
             let p = Arc::clone(&player);
+            let sc = Arc::clone(&subtitles);
             let audio_devices = Arc::clone(&audio_devices);
             ui.on_sidebar_option_changed(move |key, index| {
                 let Some(u) = ui_w.upgrade() else { return };
@@ -1668,6 +1983,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = p.set_aspect_ratio(video.aspect_cstr());
                     }
                     "video.rotation" => state.rotation_index = index,
+                    "subtitle.font" | "subtitle.color" | "subtitle.outline-color" => {
+                        match key.as_str() {
+                            "subtitle.font" => state.subtitle_font_index = index,
+                            "subtitle.color" => state.subtitle_color_index = index,
+                            _ => state.subtitle_outline_color_index = index,
+                        }
+                        let updated = presets_ui::snapshot_payload(&state);
+                        updated.apply_to_subtitle_session(&mut sc.lock().unwrap().session);
+                    }
                     _ => {}
                 }
                 presets_ui::refresh_labels(&mut state);
@@ -1844,10 +2168,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let duration = u.get_duration_ms().max(0) as i64;
                 if add_bookmark_at(&u, &db_file, &media, p.time_ms(), duration).is_some() {
                     // Reveal the list so the new tick is visible on the bar and in the panel.
+                    dismiss_player_transient(&u);
                     let mut state = u.get_sidebar_state();
                     state.show = true;
                     state.tab = 3;
                     u.set_sidebar_state(state);
+                    u.set_chrome_pinned(true);
                 }
             });
         }
@@ -1970,12 +2296,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let p = Arc::clone(&player);
             let al = Arc::clone(&audio_track_list);
             let sl = Arc::clone(&subtitle_track_list);
+            let langs = Arc::clone(&subtitle_languages);
             ui.on_select_audio_track(move |row| {
                 if let Some(id) = subtitles_ui::track_id_at(&al.lock().unwrap(), row) {
                     p.set_audio_track(id);
                 }
                 if let Some(u) = ui_w.upgrade() {
-                    refresh_track_models(&u, &p, &al, &sl);
+                    refresh_track_models(&u, &p, &al, &sl, &langs);
                 }
             });
         }
@@ -1985,6 +2312,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let sc = Arc::clone(&subtitles);
             let al = Arc::clone(&audio_track_list);
             let sl = Arc::clone(&subtitle_track_list);
+            let langs = Arc::clone(&subtitle_languages);
             ui.on_select_subtitle_track(move |row| {
                 let Some(id) = subtitles_ui::track_id_at(&sl.lock().unwrap(), row) else {
                     return;
@@ -1993,8 +2321,76 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // When libVLC renders the track itself, disable our overlay to avoid doubles.
                 sc.lock().unwrap().session.enabled = id < 0;
                 if let Some(u) = ui_w.upgrade() {
-                    refresh_track_models(&u, &p, &al, &sl);
+                    refresh_track_models(&u, &p, &al, &sl, &langs);
                 }
+            });
+        }
+        // Sidebar subtitle dropdowns: index 0 is "Off" / "Auto", the rest map to live ids.
+        {
+            let ui_w = ui.as_weak();
+            let p = Arc::clone(&player);
+            let sc = Arc::clone(&subtitles);
+            let al = Arc::clone(&audio_track_list);
+            let sl = Arc::clone(&subtitle_track_list);
+            let langs = Arc::clone(&subtitle_languages);
+            ui.on_sidebar_track_selected(move |index| {
+                let id = if index <= 0 {
+                    -1
+                } else {
+                    sl.lock()
+                        .unwrap()
+                        .ids
+                        .get(index as usize - 1)
+                        .copied()
+                        .unwrap_or(-1)
+                };
+                p.set_subtitle_track(id);
+                // Embedded rendering goes through libVLC; the overlay is for external files.
+                sc.lock().unwrap().session.enabled = id < 0;
+                if let Some(u) = ui_w.upgrade() {
+                    refresh_track_models(&u, &p, &al, &sl, &langs);
+                }
+            });
+        }
+        {
+            let ui_w = ui.as_weak();
+            let p = Arc::clone(&player);
+            let sc = Arc::clone(&subtitles);
+            let al = Arc::clone(&audio_track_list);
+            let sl = Arc::clone(&subtitle_track_list);
+            let langs = Arc::clone(&subtitle_languages);
+            ui.on_sidebar_language_selected(move |index| {
+                // "Auto" only re-syncs the widgets; it never silently switches the engine.
+                if index > 0 {
+                    let id = langs.lock().unwrap().get(index as usize).map(|(_, id)| *id);
+                    if let Some(id) = id {
+                        p.set_subtitle_track(id);
+                        sc.lock().unwrap().session.enabled = false;
+                    }
+                }
+                if let Some(u) = ui_w.upgrade() {
+                    refresh_track_models(&u, &p, &al, &sl, &langs);
+                }
+            });
+        }
+        // Ten-band custom equalizer: a band drag overrides the selected preset curve.
+        {
+            let ui_w = ui.as_weak();
+            let p = Arc::clone(&player);
+            let gains = Arc::clone(&eq_gains);
+            ui.on_sidebar_eq_band_changed(move |index, value| {
+                let Some(u) = ui_w.upgrade() else { return };
+                let db = presets_ui::eq_gain_db(value);
+                let snapshot = {
+                    let mut gains = gains.lock().unwrap();
+                    if let Some(slot) = gains.get_mut(index.max(0) as usize) {
+                        *slot = db;
+                    }
+                    *gains
+                };
+                let preamp = presets_ui::eq_gain_db(u.get_sidebar_state().eq_preamp);
+                let _ = p.set_equalizer_bands(preamp, &snapshot);
+                push_eq_bands(&u, &snapshot);
             });
         }
         // External subtitle loader: discover matching files or show the friendly empty state.
@@ -2019,6 +2415,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         Ok(n) => {
                             sc.session.enabled = true;
                             if let Some(u) = ui_w.upgrade() {
+                                u.set_subtitle_line_count(1);
                                 u.set_subtitle_text("".into());
                                 u.set_subtitle_empty(false);
                             }
@@ -2061,7 +2458,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         }
         // Populate initial track names from libVLC's own track descriptions.
-        refresh_track_models(&ui, &player, &audio_track_list, &subtitle_track_list);
+        refresh_track_models(
+            &ui,
+            &player,
+            &audio_track_list,
+            &subtitle_track_list,
+            &subtitle_languages,
+        );
     }
     {
         let ui_weak = ui.as_weak();
@@ -2374,12 +2777,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // the frame is copied. The cost is one pass over the buffer and only
                         // when the user actually set a transform.
                         let transform = video_transform();
+                        let look = *VIDEO_LOOK.read().unwrap();
+                        let seed = FRAME_SEED.fetch_add(1, Ordering::Relaxed);
                         let mut out_size = (0u32, 0u32);
+                        // Crop changes how wide the visible picture is, so the stage needs the
+                        // ratio of the cropped box, not the file's own shape.
+                        let mut look_ratio = 1.0f32;
                         let uploaded = frames.with_front(|src| {
                             if swizzle {
                                 swizzle_rgba(src);
                             }
-                            let (w, h) = (frames.width(), frames.height());
+                            let (sw, sh) = (frames.width(), frames.height());
+                            // The look pass only runs when the user set something; it returns
+                            // a fresh buffer of the cropped size, which the transform below
+                            // consumes like any other frame.
+                            let looked = if look.is_identity() {
+                                None
+                            } else {
+                                look.apply_into(src, sw, sh, seed)
+                            };
+                            let (src, w, h): (&[u8], u32, u32) = match &looked {
+                                Some((buffer, lw, lh)) => {
+                                    look_ratio =
+                                        (*lw as f32 / sw as f32) / (*lh as f32 / sh as f32);
+                                    (&buffer[..], *lw, *lh)
+                                }
+                                None => (&src[..], sw, sh),
+                            };
                             if transform.is_identity() {
                                 out_size = (w, h);
                                 frame = Some(Image::from_rgba8(
@@ -2403,10 +2827,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // quarter turn swaps width and height, so the aspect inverts too.
                             let source = f32::from_bits(VIDEO_ASPECT.load(Ordering::Relaxed));
                             let aspect = if source > 0.0 {
+                                let shaped = source * look_ratio;
                                 if transform.quarters % 2 == 1 {
-                                    1.0 / source
+                                    1.0 / shaped
                                 } else {
-                                    source
+                                    shaped
                                 }
                             } else if out_size.1 > 0 {
                                 out_size.0 as f32 / out_size.1 as f32
@@ -2520,8 +2945,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let preset_db = db_path.clone();
         let wave_dir = data_dir.join("waveforms");
         let resume_min_remaining = settings.get().resume_min_remaining_ms;
+        let startup_pause_path = if settings.get().start_paused && !seed.as_os_str().is_empty() {
+            Some(seed.clone())
+        } else {
+            None
+        };
+        let mut startup_pause_pending = startup_pause_path.is_some();
         let al = Arc::clone(&audio_track_list);
         let sl = Arc::clone(&subtitle_track_list);
+        let langs = Arc::clone(&subtitle_languages);
         std::thread::Builder::new()
             .name("vfm-telemetry".into())
             .spawn(move || {
@@ -2682,6 +3114,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             };
                             let ui_weak_tl = ui_weak.clone();
                             let resume_at = resume.as_ref().map(|p| p.position_ms);
+                            let pause_at = if switched
+                                && startup_pause_pending
+                                && startup_pause_path.as_deref() == Some(open_now.as_path())
+                            {
+                                startup_pause_pending = false;
+                                Some(resume_at.unwrap_or(time_ms))
+                            } else {
+                                resume_at
+                            };
                             let resume_label = resume
                                 .as_ref()
                                 .map(|p| {
@@ -2694,6 +3135,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .unwrap_or_default();
                             let al_for_ui = Arc::clone(&al);
                             let sl_for_ui = Arc::clone(&sl);
+                            let langs_for_ui = Arc::clone(&langs);
+                            let p_for_ui = Arc::clone(&p);
                             let _ = slint::invoke_from_event_loop(move || {
                                 if let Some(u) = ui_weak_tl.upgrade() {
                                     timeline_ui::push_chapter_rows(&u, chapter_rows);
@@ -2707,9 +3150,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     u.set_music_mode(audio_only);
                                     u.set_music_title(music_title.into());
                                     u.set_music_subtitle(music_sub.into());
+                                    // Rebuild every track surface from the engine so the
+                                    // sidebar dropdowns and the popover never disagree.
                                     *al_for_ui.lock().unwrap() = a_tracks.clone();
                                     *sl_for_ui.lock().unwrap() = s_tracks.clone();
                                     subtitles_ui::push_track_names(&u, &a_tracks, &s_tracks);
+                                    refresh_track_models(
+                                        &u,
+                                        &p_for_ui,
+                                        &al_for_ui,
+                                        &sl_for_ui,
+                                        &langs_for_ui,
+                                    );
                                     if resume_at.is_some() {
                                         // The playhead is parked at the saved point; wait
                                         // for the answer instead of silently resuming.
@@ -2718,7 +3170,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     }
                                 }
                             });
-                            if let Some(at) = resume_at {
+                            if let Some(at) = pause_at {
                                 // libVLC drops pause requests made while the demuxer is
                                 // still opening, so the seek lands now and the pause is
                                 // retried on the next tick once the state is Playing.
@@ -2764,10 +3216,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(cue) = sub_cue {
                                 let c = cue.style.color;
                                 let o = cue.style.outline_color;
+                                u.set_subtitle_line_count(cue.text.lines().count().max(1) as i32);
                                 u.set_subtitle_text(cue.text.into());
                                 u.set_subtitle_font_size(
                                     cue.style.scaled_size(28.0).round().max(8.0),
                                 );
+                                let family = cue.style.font_family.trim();
+                                u.set_subtitle_font_family(if family.is_empty() {
+                                    "Inter".into()
+                                } else {
+                                    family.to_string().into()
+                                });
                                 u.set_subtitle_color(slint::Color::from_rgb_u8(c.0, c.1, c.2));
                                 u.set_subtitle_outline_color(slint::Color::from_rgb_u8(
                                     o.0, o.1, o.2,
@@ -2775,6 +3234,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 u.set_subtitle_outline_width(cue.style.outline.max(0.0));
                                 u.set_subtitle_position(cue.style.position);
                             } else {
+                                u.set_subtitle_line_count(1);
                                 u.set_subtitle_text("".into());
                             }
                         }
@@ -3026,6 +3486,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let sw = settings_win.as_weak();
         let ui_w = ui.as_weak();
         ui.on_toggle_settings(move || {
+            if let Some(u) = ui_w.upgrade() {
+                dismiss_player_transient(&u);
+            }
             if let Some(w) = sw.upgrade() {
                 w.show().ok();
             }
@@ -3035,6 +3498,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     i18n::translate(i18n::ui_language(), "settings.title").into(),
                 );
             }
+        });
+    }
+    {
+        // "Open advanced settings" from a sidebar section lands on the matching category.
+        let sw = settings_win.as_weak();
+        let state = Rc::clone(&settings_ui);
+        let store = settings.clone();
+        ui.on_open_advanced_settings(move |category| {
+            let Some(w) = sw.upgrade() else { return };
+            let index = match category.as_str() {
+                "subtitles" => 7,
+                "audio" => 6,
+                "video" => 5,
+                _ => 4,
+            };
+            state.set_category(&w, &store.get(), i18n::ui_language(), index);
+            w.show().ok();
         });
     }
     {
@@ -3050,9 +3530,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ui_w = ui.as_weak();
         ui.on_toggle_sidebar(move || {
             if let Some(u) = ui_w.upgrade() {
+                let next = !u.get_sidebar_state().show;
+                dismiss_player_transient(&u);
                 let mut state = u.get_sidebar_state();
-                state.show = !state.show;
+                state.show = next;
                 u.set_sidebar_state(state);
+                u.set_chrome_pinned(next);
                 u.invoke_osd(
                     "Ctrl+E".into(),
                     i18n::translate(i18n::ui_language(), "sidebar.title").into(),
@@ -3258,6 +3741,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         settings_win.on_hotkeys_open(move || {
             let Some(w) = sw.upgrade() else { return };
             let language = i18n::ui_language();
+            // Re-open with an empty query: a stale filter would hide the rows the user was
+            // about to look for.
+            w.set_hotkey_query("".into());
             w.set_hotkey_rows(ModelRc::from(Rc::new(VecModel::from(hotkeys_ui::rows(
                 &keys.borrow(),
                 language,
@@ -3266,6 +3752,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             w.set_hotkeys_status("".into());
             w.set_hotkeys_conflict(false);
             w.set_hotkeys_show(true);
+        });
+    }
+    // Typing in the shortcut search re-groups the table live.
+    {
+        let sw = settings_win.as_weak();
+        let keys = Rc::clone(&hotkey_config);
+        settings_win.on_hotkey_query_changed(move |query| {
+            let Some(w) = sw.upgrade() else { return };
+            let rows =
+                hotkeys_ui::rows_filtered(&keys.borrow(), i18n::ui_language(), query.as_str());
+            w.set_hotkey_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
         });
     }
     {
@@ -3403,6 +3900,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let open_win_slot: Rc<RefCell<Option<slint::Weak<OpenMediaWindow>>>> =
         Rc::new(RefCell::new(None));
 
+    // Shared by the player's and the library's shortcut routers so a binding means the same
+    // thing in either window. `Search`, `Back` and `Forward` used to all call
+    // `open_library()`, which announced three distinct actions and performed one.
+    let lib_nav = Rc::new(LibNav {
+        lib: lib.as_weak(),
+        ui: ui.as_weak(),
+        controller: Arc::clone(&lib_controller),
+        db: Rc::clone(&db),
+    });
+    let hotkey_router: Rc<RefCell<Option<HotkeyRouter>>> = Rc::new(RefCell::new(None));
+
     // ---- hotkey dispatch ----
     {
         let p = Arc::clone(&player);
@@ -3414,7 +3922,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let current = Arc::clone(&current_path);
         let ui_w = ui.as_weak();
         let open_slot = Rc::clone(&open_win_slot);
-        ui.on_hotkey(move |text, ctrl, shift, alt| {
+        let nav = Rc::clone(&lib_nav);
+        // One router, two windows. The library is a separate Slint window, and until now only
+        // the player registered `hotkey`, so every binding was dead while the user browsed.
+        let router: HotkeyRouter = Rc::new(move |text, ctrl, shift, alt, key_repeat| {
             let Some(u) = ui_w.upgrade() else {
                 return false;
             };
@@ -3429,6 +3940,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map(|b| b.action);
             let Some(action) = action else { return false };
 
+            // Key repeat: only actions that step a value may run again while the key is held.
+            // Without this, holding Space flickered play/pause and holding R wrote a snapshot
+            // per repeat tick.
+            if key_repeat && !action.allows_auto_repeat() {
+                return true;
+            }
+
             let language = i18n::ui_language();
             let s = store.get();
             let mut hint = hotkeys_ui::label_key(action);
@@ -3442,12 +3960,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 vfm_core::Action::Next => u.invoke_next(),
                 vfm_core::Action::Previous => u.invoke_previous(),
                 vfm_core::Action::VolumeUp => {
-                    u.invoke_volume_changed((p.volume() + s.volume_step).min(125))
+                    let next = (p.volume() + s.volume_step).min(125);
+                    u.invoke_volume_changed(next);
+                    // Language-neutral percentage, matching the mute and wheel OSDs.
+                    u.invoke_osd(String::new().into(), format!("{next}%").into());
+                    return true;
                 }
                 vfm_core::Action::VolumeDown => {
-                    u.invoke_volume_changed((p.volume() - s.volume_step).max(0))
+                    let next = (p.volume() - s.volume_step).max(0);
+                    u.invoke_volume_changed(next);
+                    u.invoke_osd(String::new().into(), format!("{next}%").into());
+                    return true;
                 }
-                vfm_core::Action::Mute => u.invoke_toggle_mute(),
+                vfm_core::Action::Mute => {
+                    u.invoke_toggle_mute();
+                    return true;
+                }
                 vfm_core::Action::SeekForward | vfm_core::Action::SeekBackward => {
                     let delta = if action == vfm_core::Action::SeekForward {
                         s.seek_step_ms
@@ -3506,15 +4034,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     };
                     if let Some(weak) = open_slot.borrow().as_ref() {
                         if let Some(w) = weak.upgrade() {
-                            w.set_mode(mode);
+                            w.invoke_mode_picked(mode);
                             w.show().ok();
                             return true;
                         }
                     }
                     u.invoke_open_library();
                 }
-                vfm_core::Action::Search | vfm_core::Action::Back | vfm_core::Action::Forward => {
-                    u.invoke_open_library();
+                vfm_core::Action::Search => {
+                    if !nav.search() {
+                        u.invoke_open_library();
+                    }
+                }
+                vfm_core::Action::Back => {
+                    if !nav.back() {
+                        u.invoke_open_library();
+                    }
+                }
+                vfm_core::Action::Forward => {
+                    if !nav.forward() {
+                        u.invoke_open_library();
+                    }
                 }
                 vfm_core::Action::AbLoop => {
                     if p.length_ms() <= 0 {
@@ -3576,6 +4116,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     u.invoke_osd(combo.as_str().into(), format!("{next:.1}×").into());
                     return true;
                 }
+                vfm_core::Action::AudioDelayEarlier | vfm_core::Action::AudioDelayLater => {
+                    // ±50 ms, the same step the sidebar slider uses, applied live and echoed
+                    // on screen so the user sees the value they are dialling in.
+                    let delta = if action == vfm_core::Action::AudioDelayEarlier {
+                        -50
+                    } else {
+                        50
+                    };
+                    let delay = (p.audio_delay_ms() + delta).clamp(-1000, 1000);
+                    p.set_audio_delay_ms(delay);
+                    let mut st = u.get_sidebar_state();
+                    st.audio_delay = presets_ui::audio_delay_slider(delay);
+                    presets_ui::refresh_labels(&mut st);
+                    u.set_sidebar_state(st);
+                    let secs = delay as f32 / 1000.0;
+                    u.invoke_osd(combo.as_str().into(), format!("{:+.2}s", secs).into());
+                    return true;
+                }
+                vfm_core::Action::ToggleSubtitles => {
+                    // libVLC uses track -1 for "off". Remember the track that was on so the
+                    // same press puts it back instead of always landing on track 0.
+                    let mut last = SUBTITLE_TRACK.lock().unwrap();
+                    let current = p.subtitle_track();
+                    if current < 0 {
+                        let restore = (*last).max(0);
+                        p.set_subtitle_track(restore);
+                        hint = "settings.on";
+                    } else {
+                        *last = current;
+                        p.set_subtitle_track(-1);
+                        hint = "settings.off";
+                    }
+                }
+                vfm_core::Action::AspectRatioCycle => {
+                    let labels = vfm_core::VideoPreset::ASPECT_LABELS;
+                    let mut st = u.get_sidebar_state();
+                    let next = ((st.aspect_index.max(0) as usize + 1) % labels.len()) as i32;
+                    st.aspect_index = next;
+                    let video = presets_ui::snapshot_payload(&st).video;
+                    let _ = p.set_aspect_ratio(video.aspect_cstr());
+                    presets_ui::refresh_labels(&mut st);
+                    store_video_transform(&st);
+                    u.set_sidebar_state(st);
+                    u.invoke_osd(combo.as_str().into(), labels[next as usize].into());
+                    return true;
+                }
                 vfm_core::Action::SubtitleEarlier | vfm_core::Action::SubtitleLater => {
                     // ±100 ms, applied to the live session without restarting playback, then
                     // remembered for this file and its show folder.
@@ -3603,12 +4189,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     return true;
                 }
             }
-            u.invoke_osd(
-                combo.as_str().into(),
-                i18n::translate(language, hint).into(),
-            );
+            // Only echo the action on the window the user can actually see.
+            if u.window().is_visible() {
+                u.invoke_osd(
+                    combo.as_str().into(),
+                    i18n::translate(language, hint).into(),
+                );
+            }
             true
         });
+        {
+            let r = Rc::clone(&router);
+            ui.on_hotkey(move |t, c, s, a, repeat| r(t, c, s, a, repeat));
+        }
+        {
+            let r = Rc::clone(&router);
+            lib.on_hotkey(move |t, c, s, a, repeat| r(t, c, s, a, repeat));
+        }
+        *hotkey_router.borrow_mut() = Some(router);
     }
 
     // ---- onboarding ----
@@ -3781,7 +4379,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let state = Rc::clone(&layout_state);
         let refresh = Rc::clone(&refresh_layout);
-        let db = LibraryStore::open(&data_dir.join("library.sqlite"))?;
+        let db = Rc::clone(&db);
         customize_win.on_save_profile(move |_| {
             let name = format!(
                 "{} {}",
@@ -3811,7 +4409,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let state = Rc::clone(&layout_state);
         let refresh = Rc::clone(&refresh_layout);
-        let db = LibraryStore::open(&data_dir.join("library.sqlite"))?;
+        let db = Rc::clone(&db);
         customize_win.on_delete_profile(move |index| {
             let ok = state
                 .borrow_mut()
@@ -3848,7 +4446,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let state = Rc::clone(&layout_state);
         let refresh = Rc::clone(&refresh_layout);
-        let db = LibraryStore::open(&data_dir.join("library.sqlite"))?;
+        let db = Rc::clone(&db);
         customize_win.on_import_profile(move || {
             let picked =
                 vfm_platform::pick_files("Import layout profile", "Layout profile", &["json"]);
@@ -3918,7 +4516,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ow = open_win.as_weak();
         ui.on_open_media_dialog(move || {
             if let Some(w) = ow.upgrade() {
-                w.set_mode(open_dialog::MODE_FILE);
+                w.invoke_mode_picked(open_dialog::MODE_FILE);
                 w.show().ok();
             }
         });
@@ -4325,8 +4923,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let ow = open_win.as_weak();
+        let side_job = Rc::clone(&side_job);
         open_win.on_dismissed(move || {
+            if let Some(job) = side_job.borrow_mut().take() {
+                job.player.stop();
+            }
             if let Some(w) = ow.upgrade() {
+                w.set_busy(false);
+                w.set_progress(0.0);
                 w.hide().ok();
             }
         });
@@ -4426,10 +5030,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_is_fullscreen(true);
         }
         if initial.is_some() {
-            player.play()?;
-            let generation = OPEN_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
-            if let Some(path) = initial.clone() {
-                align_video_to_source(Arc::clone(&instance), Arc::clone(&player), path, generation);
+            if let Err(error) = player.play() {
+                eprintln!("initial media play failed: {error}");
+                ui.set_playing(false);
+                let message = i18n::translate(i18n::ui_language(), "drop.open-failed");
+                ui.invoke_osd("".into(), message.into());
+            } else {
+                let generation = OPEN_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+                if let Some(path) = initial.clone() {
+                    align_video_to_source(
+                        Arc::clone(&instance),
+                        Arc::clone(&player),
+                        path,
+                        generation,
+                    );
+                }
             }
         }
     } else {
@@ -4723,6 +5338,7 @@ fn load_dropped_subtitle(
         Ok(cues) => {
             sc.session.enabled = true;
             if let Some(u) = ui.upgrade() {
+                u.set_subtitle_line_count(1);
                 u.set_subtitle_text("".into());
                 u.set_subtitle_empty(false);
             }
@@ -4736,6 +5352,18 @@ fn load_dropped_subtitle(
             osd_named(ui, "drop.open-failed", &name);
         }
     }
+}
+
+fn dismiss_player_transient(ui: &PlayerWindow) {
+    ui.set_context_menu_show(false);
+    ui.set_audio_popover_show(false);
+    ui.set_subtitle_popover_show(false);
+    ui.set_queue_show(false);
+    ui.set_subs_dialog_show(false);
+    let mut sidebar = ui.get_sidebar_state();
+    sidebar.show = false;
+    ui.set_sidebar_state(sidebar);
+    ui.set_chrome_pinned(false);
 }
 
 /// Open a network location on the existing player. Streams have no local file to pre-parse,
@@ -4994,10 +5622,19 @@ fn align_video_to_source(
             }
             // Re-arming stops the player, so remember where the user was and put it back:
             // otherwise opening a file would silently jump to 0:00 once the size is known.
+            // But never force a restart: while we waited for the size the resume prompt,
+            // the startup setting, or the user may have deliberately paused this file,
+            // and an unconditional play() resumed it on its own a few seconds after opening
+            // — the “plays then stops, and the button flips on and off by itself” report.
             let resume_at = player.time_ms();
+            // 1=Opening 2=Buffering 3=Playing are all “on its way to playing” (a 2 here is
+            // a player that has not landed yet, not one that was asked to stop).
+            let keep_playing = !matches!(player.state_code(), 4..=7);
             match player.rearm_video_callbacks(width, height, frames.format()) {
                 Ok(true) => {
-                    let _ = player.play();
+                    if keep_playing {
+                        let _ = player.play();
+                    }
                     if resume_at > 0 {
                         player.set_time_ms(resume_at);
                     }
@@ -5012,6 +5649,11 @@ fn align_video_to_source(
 /// A-B loop points in milliseconds: `(point A, point B)`. `None` means not set yet;
 /// `B` set without `A` never happens — the hotkey walks idle → A → A+B → idle.
 static AB_LOOP: Mutex<(Option<i64>, Option<i64>)> = Mutex::new((None, None));
+
+/// The subtitle track that was selected before `ToggleSubtitles` turned subtitles off,
+/// so one key turns them off and the next press restores *that* track rather than always
+/// jumping to the first one.
+static SUBTITLE_TRACK: Mutex<i32> = Mutex::new(0);
 
 /// Aspect ratio (width / height) of the media currently loaded, as `f32` bits.
 ///
@@ -5036,6 +5678,32 @@ pub(crate) fn store_video_transform(state: &SidebarState) {
     let quarters = state.rotation_index.rem_euclid(4) as u32;
     let bits = quarters | (u32::from(state.flip_h) << 2) | (u32::from(state.flip_v) << 3);
     VIDEO_TRANSFORM.store(bits, Ordering::Relaxed);
+    store_video_look(state);
+}
+
+/// The look chosen in the sidebar: crop, sharpen, posterize, sepia and grain.
+///
+/// These used to be libVLC `:video-filter` media options. libVLC 3 never feeds media
+/// options into the output's config chain, so the filters were silently skipped; the same
+/// pass that rotation already needs now applies the look to every frame instead.
+static VIDEO_LOOK: RwLock<vfm_core::VideoLook> = RwLock::new(vfm_core::VideoLook {
+    crop_top: 0,
+    crop_bottom: 0,
+    crop_left: 0,
+    crop_right: 0,
+    sharpen: 0,
+    posterize: 0,
+    sepia: 0,
+    grain: 0,
+});
+
+/// Grain must move between frames even when the picture is still.
+static FRAME_SEED: AtomicU64 = AtomicU64::new(1);
+
+/// Publish the video look so the next presented frame is processed.
+pub(crate) fn store_video_look(state: &SidebarState) {
+    let look = presets_ui::video_look(state);
+    *VIDEO_LOOK.write().unwrap() = look;
 }
 
 fn video_transform() -> vfm_core::VideoTransform {
@@ -5256,6 +5924,24 @@ mod cli_tests {
             without_verbatim_prefix(PathBuf::from(r"D:\media\a.mp4")),
             PathBuf::from(r"D:\media\a.mp4")
         );
+    }
+
+    #[test]
+    fn phase_four_look_reaches_the_frame_pipeline() {
+        let mut state = presets_ui::default_state();
+        store_video_look(&state);
+        assert!(
+            VIDEO_LOOK.read().unwrap().is_identity(),
+            "defaults change nothing"
+        );
+        state.video_sepia = 1.0;
+        state.video_crop_top = 0.5;
+        state.video_posterize_on = true;
+        store_video_look(&state);
+        let look = *VIDEO_LOOK.read().unwrap();
+        assert_eq!(look.sepia, 100);
+        assert_eq!(look.crop_top, 100);
+        assert!(look.posterize >= 2);
     }
 
     #[test]

@@ -6,7 +6,7 @@
 
 import { Theme } from "theme.slint";
 import { Strings } from "strings.slint";
-import { VfmButton, VfmToggle, VfmSlider, VfmSearchField } from "components.slint";
+import { Keys, VfmButton, VfmToggle, VfmSlider, VfmSearchField } from "components.slint";
 
 export struct SettingRow {
     key: string,
@@ -41,6 +41,8 @@ export struct HotkeyRow {
     combo: string,
     action: int,
     conflict: bool,
+    // Group heading, empty when the row belongs to the group above it.
+    header: string,
 }
 
 // A stateless switch: it reads `checked` and reports a click, so the row model stays the
@@ -310,7 +312,7 @@ component SettingRowView inherits Rectangle {
                     ? Theme.accent-soft
                     : (opt-touch.has-hover ? Theme.bg-surface : transparent);
                 Text {
-                    x: Theme.rtl ? Theme.space-3 : Theme.space-2;
+                    x: Theme.rtl ? Theme.space-5 + Theme.icon-size-sm : Theme.space-2;
                     width: parent.width - Theme.space-4 - Theme.icon-size-sm;
                     height: 100%;
                     text: root.pool[root.data.options-start + i];
@@ -319,9 +321,10 @@ component SettingRowView inherits Rectangle {
                     font-size: Theme.text-3;
                     vertical-alignment: center;
                     horizontal-alignment: Theme.rtl ? right : left;
+                    overflow: elide;
                 }
                 if i == root.data.choice-index: Image {
-                    x: parent.width - Theme.icon-size-sm - Theme.space-2;
+                    x: Theme.rtl ? Theme.space-2 : parent.width - Theme.icon-size-sm - Theme.space-2;
                     y: (parent.height - self.height) / 2;
                     width: Theme.icon-size-sm; height: Theme.icon-size-sm;
                     source: @image-url("../../../assets/icons/control/check.svg");
@@ -420,6 +423,10 @@ export component SettingsWindow inherits Window {
     in-out property <[string]> options;
     in-out property <[color]> accents;
     in-out property <[HotkeyRow]> hotkey-rows;
+    // Search box above the shortcut table.
+    in-out property <string> hotkey-query;
+    in property <string> hotkeys-search-placeholder: Strings.s_hotkeys_search_placeholder;
+    in property <string> hotkeys-none-label: Strings.s_hotkeys_none;
 
     in-out property <string> search-text;
     in-out property <string> heading;
@@ -463,6 +470,9 @@ export component SettingsWindow inherits Window {
     callback setting-browse(string);
     callback setting-reset(string);
     callback hotkeys-open();
+    // Raised by the search box so Rust re-groups and filters the table.
+    callback hotkey-query-changed(string);
+    changed hotkey-query => { root.hotkey-query-changed(root.hotkey-query); }
     callback hotkeys-close();
     callback hotkey-capture(int);
     callback hotkey-captured(string, bool, bool, bool);
@@ -489,7 +499,7 @@ export component SettingsWindow inherits Window {
             horizontal-alignment: Theme.rtl ? right : left;
         }
         Rectangle {
-            x: Theme.rtl ? 96px : parent.width - 96px - 210px - Theme.space-5;
+            x: Theme.rtl ? Theme.space-5 + 96px : parent.width - 96px - 210px - Theme.space-5;
             y: (parent.height - self.height) / 2;
             width: 210px; height: Theme.control-height-md;
             VfmSearchField {
@@ -530,7 +540,30 @@ export component SettingsWindow inherits Window {
         VerticalLayout {
             padding: Theme.space-3;
             spacing: Theme.space-1;
-            for cat in root.categories: Rectangle {
+            for cat in root.categories: VerticalLayout {
+                // The reference files the thirteen pages under three headings. The order is
+                // fixed by Category::ALL, so the index alone says when a new section starts.
+                if cat.index == 0 || cat.index == 4 || cat.index == 9: HorizontalLayout {
+                    height: 28px;
+                    // Padding is a layout-only property, so the inset has to live here rather
+                    // than on the Text; otherwise the heading sits flush-left while every row
+                    // below it is indented.
+                    padding-left: Theme.space-3;
+                    padding-right: Theme.space-3;
+                    Text {
+                        text: cat.index == 0 ? Strings.s_settings_cat_group_app
+                            : (cat.index == 4 ? Strings.s_settings_cat_group_media
+                            : Strings.s_settings_cat_group_system);
+                        color: Theme.text-secondary;
+                        font-family: Theme.font;
+                        font-size: Theme.text-2;
+                        font-weight: 600;
+                        vertical-alignment: bottom;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                        vertical-stretch: 1;
+                    }
+                }
+                Rectangle {
                 height: 34px;
                 border-radius: Theme.radius-md;
                 background: cat.selected
@@ -568,6 +601,7 @@ export component SettingsWindow inherits Window {
                 cat-touch := TouchArea {
                     width: 100%; height: 100%;
                     clicked => { root.category-picked(cat.index); }
+                }
                 }
             }
             Rectangle { height: Theme.space-3; }
@@ -729,6 +763,10 @@ export component SettingsWindow inherits Window {
         width: 100%; height: 100%;
         background: Theme.bg-overlay;
         z: 50;
+        TouchArea {
+            width: 100%; height: 100%;
+            clicked => { root.hotkeys-close(); }
+        }
         Rectangle {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
@@ -738,6 +776,8 @@ export component SettingsWindow inherits Window {
             background: Theme.bg-elevated;
             border-width: Theme.border-width;
             border-color: Theme.border-default;
+            clip: true;
+            TouchArea { width: 100%; height: 100%; }
 
             VerticalLayout {
                 padding: Theme.space-5;
@@ -770,6 +810,13 @@ export component SettingsWindow inherits Window {
                     horizontal-alignment: Theme.rtl ? right : left;
                 }
 
+                // Filter the table by action name or by the key itself.
+                hk-search := VfmSearchField {
+                    height: Theme.control-height-md;
+                    placeholder: root.hotkeys-search-placeholder;
+                    text <=> root.hotkey-query;
+                }
+
                 Flickable {
                     vertical-stretch: 1;
                     content-height: hk-layout.preferred-height;
@@ -777,14 +824,35 @@ export component SettingsWindow inherits Window {
                     hk-layout := VerticalLayout {
                         width: parent.width;
                         spacing: 0px;
+                        if root.hotkey-rows.length == 0: Text {
+                            text: root.hotkeys-none-label;
+                            color: Theme.text-secondary;
+                            font-family: Theme.font;
+                            font-size: Theme.text-3;
+                            height: Theme.control-height-md;
+                            horizontal-alignment: Theme.rtl ? right : left;
+                        }
                         for hk in root.hotkey-rows: Rectangle {
-                            height: 36px;
+                            height: hk.header != "" ? 36px + Theme.control-height-sm : 36px;
                             background: hk-row-touch.has-hover ? Theme.bg-surface : transparent;
                             border-radius: Theme.radius-sm;
+                            // Group heading, drawn on the first row of each group only.
+                            if hk.header != "": Text {
+                                y: 0px; height: Theme.control-height-sm;
+                                width: parent.width - 2 * Theme.space-2;
+                                text: hk.header;
+                                color: Theme.accent;
+                                font-family: Theme.font;
+                                font-size: Theme.text-2;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                horizontal-alignment: Theme.rtl ? right : left;
+                            }
                             Text {
+                                y: hk.header != "" ? Theme.control-height-sm : 0px;
+                                height: 36px;
                                 x: Theme.rtl ? 130px : Theme.space-2;
                                 width: parent.width - 140px;
-                                height: 100%;
                                 text: hk.label;
                                 color: Theme.text-body;
                                 font-family: Theme.font;
@@ -794,8 +862,9 @@ export component SettingsWindow inherits Window {
                                 overflow: elide;
                             }
                             KeyCap {
+                                y: (hk.header != ""
+                                    ? Theme.control-height-sm : 0px) + (36px - self.height) / 2;
                                 x: Theme.rtl ? Theme.space-2 : parent.width - self.width - Theme.space-2;
-                                y: (parent.height - self.height) / 2;
                                 text: root.capture-action == hk.action ? "…" : (hk.combo == "" ? "—" : hk.combo);
                                 active: root.capture-action == hk.action;
                                 warn: hk.conflict;
@@ -839,8 +908,11 @@ export component SettingsWindow inherits Window {
     capture-scope := FocusScope {
         width: 0; height: 0;
         key-pressed(event) => {
-            if root.capture-action < 0 { return reject; }
-            if event.text == "Escape" {
+            if root.capture-action < 0 {
+                if root.hotkeys-show { root.hotkeys-close(); return accept; }
+                return reject;
+            }
+            if Keys.is-escape(event.text) {
                 root.capture-action = -1;
                 root.hotkeys-status = "";
                 return accept;

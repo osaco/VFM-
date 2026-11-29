@@ -7,11 +7,11 @@
 import { Theme } from "theme.slint";
 import { Strings } from "strings.slint";
 import {
-    VfmButton, VfmIconButton, VfmSeekBar, VfmVolumeCone, VfmContextMenu, VfmTooltip,
+    Keys, VfmButton, VfmIconButton, VfmSeekBar, VfmVolumeCone, VfmContextMenu, VfmTooltip,
     VfmTextField,
 } from "components.slint";
 import { QueuePanel, QueueRow } from "library.slint";
-import { MetadataRow, PresetRow, RightSidebar, SidebarState, TimelineRow } from "sidebar.slint";
+import { EqBandRow, MetadataRow, PresetRow, RightSidebar, SidebarState, TimelineRow } from "sidebar.slint";
 
 /// One OpenSubtitles search result.
 export struct SubtitleHitRow {
@@ -75,6 +75,7 @@ export component PlayerWindow inherits Window {
 
     // Phase 5 subtitle renderer state (driven from core::SubtitleSession).
     in-out property <string> subtitle-text;
+    in-out property <int> subtitle-line-count: 1;
     in-out property <length> subtitle-font-size: 28px;
     // Outline thickness comes from the active preset/settings instead of a fixed 2px.
     in-out property <length> subtitle-outline-width: 2px;
@@ -86,6 +87,8 @@ export component PlayerWindow inherits Window {
     in-out property <color> subtitle-color: #FFFFFF;
     in-out property <color> subtitle-outline-color: #000000;
     in-out property <float> subtitle-position: 0.1; // 0 bottom .. 1 top
+    /// Font family pushed from the session's Appearance choice; the overlay uses it.
+    in-out property <string> subtitle-font-family: "Inter";
     in-out property <[string]> audio-track-names;
     in-out property <[string]> subtitle-track-names;
     in-out property <int> audio-track-current: -1;
@@ -104,6 +107,10 @@ export component PlayerWindow inherits Window {
     in-out property <[string]> eq-options;
     in-out property <[string]> audio-device-options;
     in-out property <[string]> aspect-options;
+    // Phase 8: subtitle track/language choices and live equalizer bands from the panel.
+    in-out property <[string]> subtitle-track-options;
+    in-out property <[string]> subtitle-language-options;
+    in-out property <[EqBandRow]> eq-bands;
     // Phase 7 timeline: chapter list, bookmark list and metadata panel.
     in-out property <[TimelineRow]> chapter-rows;
     in-out property <[TimelineRow]> bookmark-rows;
@@ -117,6 +124,11 @@ export component PlayerWindow inherits Window {
     in-out property <bool> music-mode: false;
     in-out property <string> music-title;
     in-out property <string> music-subtitle;
+    property <length> music-cover-size: max(96px, min(260px, root.width - 2 * Theme.space-6,
+        root.height - Theme.player-topbar-height - root.bar-height - 120px));
+    property <length> music-text-height: Theme.text-6 * Theme.line-height + Theme.space-1 + Theme.text-3 * Theme.line-height;
+    property <length> music-top: Theme.player-topbar-height + max(Theme.space-3,
+        (root.height - Theme.player-topbar-height - root.bar-height - root.music-cover-size - root.music-text-height) / 2);
 
     // Phase 7 OpenSubtitles search dialog.
     in-out property <bool> subs-dialog-show: false;
@@ -127,7 +139,7 @@ export component PlayerWindow inherits Window {
     in-out property <[SubtitleHitRow]> subs-rows;
     in-out property <bool> subs-busy: false;
 
-    property <bool> chrome-pinned: false;
+    in-out property <bool> chrome-pinned: false;
 
     // Pointer state (Phase 12). The rules behind these live in vfm-core::pointer and are
     // reached through the pure callbacks below, so the tested logic is the running logic.
@@ -147,17 +159,22 @@ export component PlayerWindow inherits Window {
     // Seek step for the left/right double-click zones, stamped from vfm-core.
     in-out property <int> double-click-seek-seconds: 10;
 
-    // Control-strip metrics measured from design/Player.png.
-    property <length> bar-inset: 16px;
-    property <length> icon-slot: Theme.player-icon-button;
-    property <length> time-width: 58px;
-    property <length> play-x: 60px;
-    property <length> next-x: 116px;
-    property <length> elapsed-x: 180px;
-    property <length> seek-x: 254px;
-    // Right-hand cluster anchors, derived from the Figma strip: the queue button hugs the
-    // inset, the gear sits 50px in from it, then subtitles/audio step back on a 42px pitch,
-    // followed by the volume cone and the speaker.
+    // Control-strip metrics measured from design/Player.png. Narrow windows move the seek
+    // track to a second row instead of allowing the fixed transport clusters to overlap.
+    property <bool> compact-bar: root.width < 900px;
+    property <length> bar-height: root.compact-bar ? 92px : Theme.player-bottombar-height;
+    property <length> transport-height: root.compact-bar ? 54px : root.bar-height;
+    property <length> bar-inset: root.compact-bar ? 8px : 16px;
+    property <length> icon-slot: root.compact-bar ? 32px : Theme.player-icon-button;
+    property <length> cone-width: root.compact-bar ? 64px : Theme.volume-cone-width;
+    property <length> time-width: root.compact-bar ? 48px : 58px;
+    property <length> play-x: root.compact-bar ? 44px : 60px;
+    property <length> play-width: root.compact-bar ? 40px : Theme.player-play-width;
+    property <length> play-height: root.compact-bar ? 24px : Theme.player-play-height;
+    property <length> next-x: root.compact-bar ? 92px : 116px;
+    property <length> elapsed-x: root.compact-bar ? 132px : 180px;
+    property <length> seek-x: root.compact-bar ? root.bar-inset : 254px;
+    property <length> title-width: max(0px, root.width - 276px);
     // Trailing cluster: each control carries a slot measured from the right edge (-1 = hidden).
     // The shell assigns slots from the saved layout order, so reordering in the customizer
     // moves the real buttons rather than only the preview.
@@ -178,10 +195,12 @@ export component PlayerWindow inherits Window {
     property <length> tail-left-x: root.bar-tail-count > 0
         ? root.tail-list-x - root.icon-slot * (root.bar-tail-count - 1)
         : root.tail-list-x;
-    property <length> cone-x: root.tail-left-x - 10px - Theme.volume-cone-width;
+    property <length> cone-x: root.tail-left-x - 10px - root.cone-width;
     property <length> speaker-x: root.cone-x - Theme.space-2 - root.icon-slot;
     property <length> duration-x: root.speaker-x - 20px - root.time-width;
-    property <length> seek-w: root.duration-x - 15px - root.seek-x;
+    property <length> seek-w: root.compact-bar
+        ? root.width - 2 * root.bar-inset
+        : max(0px, root.duration-x - 15px - root.seek-x);
 
     // Mirror a left-anchored slot when the UI is right-to-left.
     function mx(x: length, w: length) -> length {
@@ -244,6 +263,11 @@ export component PlayerWindow inherits Window {
     callback sidebar-setting-changed(string, float);
     callback sidebar-toggle-changed(string, bool);
     callback sidebar-option-changed(string, int);
+    callback sidebar-track-selected(int);
+    callback sidebar-language-selected(int);
+    callback sidebar-eq-band-changed(int, float);
+    /// Opens the settings window on "subtitles" | "audio" | "video" | "playback".
+    callback open-advanced-settings(string);
     callback preset-action(string, int);
     callback timeline-action(string, int);
     callback bookmark-add();
@@ -257,7 +281,9 @@ export component PlayerWindow inherits Window {
     callback customize();
     callback toggle-sidebar();
     // Returns true when the combo matched a bound action.
-    callback hotkey(string, bool, bool, bool) -> bool;
+    // `repeat` is KeyEvent.repeat: the router uses it to fire a toggle once per
+    // physical press instead of once per OS auto-repeat tick.
+    callback hotkey(string, bool, bool, bool, bool) -> bool;
     // Ask the shell to flash an on-screen message (used by the hotkey dispatcher).
     callback osd(string, string);
     callback show-audio();
@@ -293,6 +319,26 @@ export component PlayerWindow inherits Window {
         root.chrome-pinned = false;
         hide-timer.running = true;
     }
+    function close-context-menu() {
+        root.context-menu-show = false;
+        root.unpin-chrome();
+    }
+    function close-track-popovers() {
+        if (root.audio-popover-show || root.subtitle-popover-show) {
+            root.audio-popover-show = false;
+            root.subtitle-popover-show = false;
+            root.unpin-chrome();
+        }
+    }
+    function dismiss-transient() {
+        root.context-menu-show = false;
+        root.audio-popover-show = false;
+        root.subtitle-popover-show = false;
+        root.queue-show = false;
+        root.sidebar-state.show = false;
+        root.subs-dialog-show = false;
+        root.unpin-chrome();
+    }
     function hide-chrome-now() {
         if (!root.chrome-may-hide(root.chrome-pinned, root.over-chrome, root.playing, root.is-fullscreen)) {
             // Something still holds the chrome open (a menu, or the pointer on a bar).
@@ -320,11 +366,11 @@ export component PlayerWindow inherits Window {
         root.osd-key = key;
         root.osd-action = action;
         root.osd-show = true;
+        osd-timer.running = false;
         osd-timer.running = true;
     }
     function handle-context-action(index: int) {
-        root.context-menu-show = false;
-        root.unpin-chrome();
+        root.close-context-menu();
         if index == 0 { root.toggle-play(); return; }
         if index == 1 { root.stop-playback(); return; }
         if index == 2 { root.previous(); return; }
@@ -333,8 +379,14 @@ export component PlayerWindow inherits Window {
         if index == 5 { root.hide-ui(); return; }
         if index == 6 { root.show-osd("", Strings.s_menu_playback); return; }
         if index == 7 { root.show-video(); return; }
-        if index == 8 { root.audio-popover-show = true; root.pin-chrome(); return; }
-        if index == 9 { root.subtitle-popover-show = true; root.pin-chrome(); return; }
+        if index == 8 {
+            root.subtitle-popover-show = false; root.queue-show = false; root.sidebar-state.show = false;
+            root.audio-popover-show = true; root.pin-chrome(); return;
+        }
+        if index == 9 {
+            root.audio-popover-show = false; root.queue-show = false; root.sidebar-state.show = false;
+            root.subtitle-popover-show = true; root.pin-chrome(); return;
+        }
         if index == 10 { root.toggle-settings(); return; }
         if index == 11 { root.toggle-queue(); return; }
         if index == 12 { root.open-media-dialog(); return; }
@@ -380,15 +432,15 @@ export component PlayerWindow inherits Window {
             // Every shortcut goes through the remappable map: the shell normalises the
             // combo and runs the bound action. Escape stays local so it can close
             // whatever is open regardless of the user's bindings.
-            if (event.text == "Escape") {
-                if root.context-menu-show { root.context-menu-show = false; root.unpin-chrome(); }
-                if root.audio-popover-show { root.audio-popover-show = false; root.unpin-chrome(); }
-                if root.subtitle-popover-show { root.subtitle-popover-show = false; root.unpin-chrome(); }
-                if root.queue-show { root.queue-show = false; }
-                if root.sidebar-state.show { root.sidebar-state.show = false; root.unpin-chrome(); }
-                return accept;
+            if (Keys.is-escape(event.text)) {
+                if (root.context-menu-show || root.audio-popover-show || root.subtitle-popover-show
+                    || root.queue-show || root.sidebar-state.show || root.subs-dialog-show) {
+                    root.dismiss-transient();
+                    return accept;
+                }
+                return reject;
             }
-            if (root.hotkey(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt)) {
+            if (root.hotkey(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, event.repeat)) {
                 return accept;
             }
             reject
@@ -449,35 +501,37 @@ export component PlayerWindow inherits Window {
             background: Theme.bg-base;
             Rectangle {
                 x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2 - Theme.space-5;
-                width: 260px; height: 260px;
+                y: root.music-top;
+                width: root.music-cover-size; height: root.music-cover-size;
                 border-radius: Theme.radius-xl;
                 background: Theme.accent.mix(Theme.bg-base, 0.22);
                 border-width: Theme.border-width;
                 border-color: Theme.accent.mix(Theme.bg-base, 0.45);
                 // Three stacked bars read as a graphic equaliser without any artwork.
                 Rectangle {
-                    x: (parent.width - self.width) / 2; y: 96px;
+                    x: (parent.width - self.width) / 2; y: parent.height * 0.37;
                     width: 74px; height: 8px;
                     border-radius: Theme.radius-pill;
                     background: Theme.accent.mix(Theme.bg-base, 0.7);
                 }
                 Rectangle {
-                    x: (parent.width - self.width) / 2; y: 118px;
+                    x: (parent.width - self.width) / 2; y: parent.height * 0.46;
                     width: 48px; height: 8px;
                     border-radius: Theme.radius-pill;
                     background: Theme.accent.mix(Theme.bg-base, 0.55);
                 }
                 Rectangle {
-                    x: (parent.width - self.width) / 2; y: 140px;
+                    x: (parent.width - self.width) / 2; y: parent.height * 0.55;
                     width: 92px; height: 8px;
                     border-radius: Theme.radius-pill;
                     background: Theme.accent.mix(Theme.bg-base, 0.4);
                 }
             }
             VerticalLayout {
-                y: (parent.height + 260px) / 2 - Theme.space-5 + Theme.space-4;
-                width: 100%;
+                x: Theme.space-6;
+                y: root.music-top + root.music-cover-size + Theme.space-4;
+                width: parent.width - 2 * Theme.space-6;
+                height: root.music-text-height;
                 spacing: Theme.space-1;
                 Text {
                     height: Theme.text-6 * Theme.line-height;
@@ -508,34 +562,38 @@ export component PlayerWindow inherits Window {
         // applied by core::SubtitleSession and pushed here each clock tick.
         if root.subtitle-text != "": Rectangle {
             x: 0;
-            y: (parent.height - self.height) * (1 - root.subtitle-position) - Theme.space-5;
+            y: clamp((parent.height - self.height) * (1 - root.subtitle-position) - Theme.space-5,
+                     Theme.player-topbar-height + Theme.space-2,
+                     max(Theme.player-topbar-height + Theme.space-2,
+                         parent.height - root.bar-height - self.height - Theme.space-2));
             width: 100%;
-            height: max(root.subtitle-font-size * 1.6, Theme.control-height-lg);
+            height: min(max(root.subtitle-font-size * (root.subtitle-line-count * 1.2 + 0.4), Theme.control-height-lg),
+                        max(Theme.control-height-lg, parent.height - Theme.player-topbar-height - root.bar-height - 2 * Theme.space-2));
             z: 5;
             // Four offset copies form the outline behind the text; the offset is the
             // user-selected width so the outline slider changes the actual rendering.
             Text {
                 x: 0px - root.subtitle-outline-width; y: 0; width: 100%; height: 100%;
                 text: root.subtitle-text; color: root.subtitle-outline-color;
-                font-family: Theme.font; font-size: root.subtitle-font-size; font-weight: 600;
+                font-family: root.subtitle-font-family; font-size: root.subtitle-font-size; font-weight: 600;
                 horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap;
             }
             Text {
                 x: root.subtitle-outline-width; y: 0; width: 100%; height: 100%;
                 text: root.subtitle-text; color: root.subtitle-outline-color;
-                font-family: Theme.font; font-size: root.subtitle-font-size; font-weight: 600;
+                font-family: root.subtitle-font-family; font-size: root.subtitle-font-size; font-weight: 600;
                 horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap;
             }
             Text {
                 x: 0; y: 0px - root.subtitle-outline-width; width: 100%; height: 100%;
                 text: root.subtitle-text; color: root.subtitle-outline-color;
-                font-family: Theme.font; font-size: root.subtitle-font-size; font-weight: 600;
+                font-family: root.subtitle-font-family; font-size: root.subtitle-font-size; font-weight: 600;
                 horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap;
             }
             Text {
                 x: 0; y: root.subtitle-outline-width; width: 100%; height: 100%;
                 text: root.subtitle-text; color: root.subtitle-outline-color;
-                font-family: Theme.font; font-size: root.subtitle-font-size; font-weight: 600;
+                font-family: root.subtitle-font-family; font-size: root.subtitle-font-size; font-weight: 600;
                 horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap;
             }
             Text {
@@ -599,7 +657,7 @@ export component PlayerWindow inherits Window {
                     root.reveal-chrome();
                     root.over-chrome = root.chrome-visible
                         && (self.mouse-y <= Theme.player-topbar-height
-                            || self.mouse-y >= self.height - Theme.player-bottombar-height);
+                            || self.mouse-y >= self.height - root.bar-height);
                 }
                 if (event.kind == PointerEventKind.down && event.button == PointerEventButton.middle) {
                     root.toggle-mute();
@@ -636,6 +694,7 @@ export component PlayerWindow inherits Window {
             x: 0; y: 0;
             width: 100%; height: Theme.player-topbar-height;
             background: Theme.bg-elevated;
+            z: 27;
 
             WindowMoveArea {
                 x: 0; y: 0;
@@ -643,6 +702,7 @@ export component PlayerWindow inherits Window {
                 height: 100%;
                 TouchArea {
                     width: 100%; height: 100%;
+                    clicked => { root.dismiss-transient(); }
                     double-clicked => { root.toggle-maximize(); }
                 }
             }
@@ -667,7 +727,8 @@ export component PlayerWindow inherits Window {
             }
 
             Text {
-                x: 80px; width: max(parent.width - 200px, 0px);
+                x: root.mx(80px, root.title-width);
+                width: root.title-width;
                 height: 100%;
                 text: root.filename;
                 color: Theme.text-secondary;
@@ -679,70 +740,84 @@ export component PlayerWindow inherits Window {
             }
 
             VfmIconButton {
-                x: root.mx(parent.width - 180px, 36px); y: 0;
-                size: 36px; glyph-size: Theme.icon-size-sm; square: true;
+                x: root.mx(parent.width - 180px, 36px);
+                size: 36px; glyph-size: Theme.icon-size-sm; square: true; y: 2px;
                 icon: @image-url("../../../assets/icons/control/pip.svg");
                 tooltip-text: Strings.s_action_pip;
+                tooltip-flip: !Theme.rtl;
                 clicked => { root.toggle-pip(); }
             }
             VfmIconButton {
-                x: root.mx(parent.width - 144px, 36px); y: 0;
-                size: 36px; glyph-size: Theme.icon-size-sm; square: true;
+                x: root.mx(parent.width - 144px, 36px);
+                size: 36px; glyph-size: Theme.icon-size-sm; square: true; y: 2px;
                 icon: @image-url("../../../assets/icons/control/minimize.svg");
                 tooltip-text: Strings.s_action_minimize;
+                tooltip-flip: !Theme.rtl;
                 clicked => { root.minimize(); }
             }
             if !root.maximized: VfmIconButton {
-                x: root.mx(parent.width - 108px, 36px); y: 0;
-                size: 36px; glyph-size: Theme.icon-size-sm; square: true;
+                x: root.mx(parent.width - 108px, 36px);
+                size: 36px; glyph-size: Theme.icon-size-sm; square: true; y: 2px;
                 icon: @image-url("../../../assets/icons/control/maximize.svg");
                 tooltip-text: Strings.s_action_maximize;
+                tooltip-flip: !Theme.rtl;
                 clicked => { root.toggle-maximize(); }
             }
             if root.maximized: VfmIconButton {
-                x: root.mx(parent.width - 108px, 36px); y: 0;
-                size: 36px; glyph-size: Theme.icon-size-sm; square: true;
+                x: root.mx(parent.width - 108px, 36px);
+                size: 36px; glyph-size: Theme.icon-size-sm; square: true; y: 2px;
                 icon: @image-url("../../../assets/icons/control/restore.svg");
                 tooltip-text: Strings.s_action_restore;
+                tooltip-flip: !Theme.rtl;
                 clicked => { root.toggle-maximize(); }
             }
             VfmIconButton {
-                x: root.mx(parent.width - 72px, 36px); y: 0;
-                size: 36px; glyph-size: Theme.icon-size-sm; square: true;
+                x: root.mx(parent.width - 72px, 36px);
+                size: 36px; glyph-size: Theme.icon-size-sm; square: true; y: 2px;
                 icon: @image-url("../../../assets/icons/control/fullscreen.svg");
                 tooltip-text: Strings.s_shortcut_fullscreen;
+                tooltip-flip: !Theme.rtl;
                 clicked => { root.toggle-fullscreen(); }
             }
             VfmIconButton {
-                x: root.mx(parent.width - 36px, 36px); y: 0;
-                size: 36px; glyph-size: Theme.icon-size-sm; square: true;
+                x: root.mx(parent.width - 36px, 36px);
+                size: 36px; glyph-size: Theme.icon-size-sm; square: true; y: 2px;
                 icon: @image-url("../../../assets/icons/control/close.svg");
                 tooltip-text: Strings.s_action_close;
+                tooltip-flip: !Theme.rtl;
                 clicked => { root.quit(); }
             }
         }
 
         // ---------- 54px control strip ----------
         if root.chrome-visible && !root.chrome-hidden: Rectangle {
-            y: parent.height - Theme.player-bottombar-height;
-            width: 100%; height: Theme.player-bottombar-height;
+            y: parent.height - root.bar-height;
+            width: 100%; height: root.bar-height;
             background: Theme.bg-elevated;
+            z: 27;
+
+            TouchArea {
+                width: 100%; height: 100%;
+                clicked => { root.dismiss-transient(); }
+            }
 
             VfmIconButton {
                 x: root.mx(root.bar-inset, root.icon-slot);
-                y: (parent.height - root.icon-slot) / 2;
+                y: (root.transport-height - root.icon-slot) / 2;
                 size: root.icon-slot;
                 icon: @image-url("../../../assets/icons/control/previous.svg");
                 tooltip-text: Strings.s_shortcut_previous;
+                tooltip-flip: !Theme.rtl;
+                tooltip-above: true;
                 clicked => { root.previous(); }
             }
 
             // Enlarged play/pause between previous and next.
             Rectangle {
-                x: root.mx(root.play-x, Theme.player-play-width);
-                y: (parent.height - Theme.player-play-height) / 2;
-                width: Theme.player-play-width;
-                height: Theme.player-play-height;
+                x: root.mx(root.play-x, root.play-width);
+                y: (root.transport-height - root.play-height) / 2;
+                width: root.play-width;
+                height: root.play-height;
                 border-radius: Theme.radius-md;
                 background: play-touch.pressed ? Theme.accent-pressed : (play-touch.has-hover ? Theme.accent-hover : Theme.accent);
                 Image {
@@ -758,10 +833,12 @@ export component PlayerWindow inherits Window {
 
             VfmIconButton {
                 x: root.mx(root.next-x, root.icon-slot);
-                y: (parent.height - root.icon-slot) / 2;
+                y: (root.transport-height - root.icon-slot) / 2;
                 size: root.icon-slot;
                 icon: @image-url("../../../assets/icons/control/next.svg");
                 tooltip-text: Strings.s_shortcut_next;
+                tooltip-flip: !Theme.rtl;
+                tooltip-above: true;
                 clicked => { root.next(); }
             }
 
@@ -779,10 +856,13 @@ export component PlayerWindow inherits Window {
 
             VfmSeekBar {
                 x: root.mx(root.seek-x, root.seek-w);
-                y: (parent.height - Theme.seek-height) / 2;
+                y: root.compact-bar ? 58px : (parent.height - Theme.seek-height) / 2;
                 width: root.seek-w;
                 position: root.seek-position;
                 tooltip-text: root.seek-tooltip;
+                thumbnail: root.seek-thumbnail;
+                has-thumbnail: root.seek-thumbnail-show;
+                preview-show: root.seek-thumbnail-show || root.seek-tooltip != "";
                 markers: root.seek-markers;
                 waveform-peaks: root.waveform-peaks;
                 waveform-visible: root.waveform-visible;
@@ -806,24 +886,28 @@ export component PlayerWindow inherits Window {
             // Volume: speaker + tapered cone.
             if !root.muted: VfmIconButton {
                 x: root.mx(root.speaker-x, root.icon-slot);
-                y: (parent.height - root.icon-slot) / 2;
+                y: (root.transport-height - root.icon-slot) / 2;
                 size: root.icon-slot;
                 icon: @image-url("../../../assets/icons/control/volume.svg");
                 tooltip-text: Strings.s_action_mute;
+                tooltip-flip: !Theme.rtl;
+                tooltip-above: true;
                 clicked => { root.toggle-mute(); }
             }
             if root.muted: VfmIconButton {
                 x: root.mx(root.speaker-x, root.icon-slot);
-                y: (parent.height - root.icon-slot) / 2;
+                y: (root.transport-height - root.icon-slot) / 2;
                 size: root.icon-slot;
                 icon: @image-url("../../../assets/icons/control/volume-mute.svg");
                 tooltip-text: Strings.s_action_unmute;
+                tooltip-flip: !Theme.rtl;
+                tooltip-above: true;
                 clicked => { root.toggle-mute(); }
             }
             VfmVolumeCone {
-                x: root.mx(root.cone-x, Theme.volume-cone-width);
-                y: (parent.height - Theme.seek-height) / 2;
-                width: Theme.volume-cone-width;
+                x: root.mx(root.cone-x, root.cone-width);
+                y: (root.transport-height - Theme.seek-height) / 2;
+                width: root.cone-width;
                 value: root.volume-level / 100;
                 muted: root.muted;
                 changed(v) => { root.volume-changed(round(v * 100)); }
@@ -831,35 +915,59 @@ export component PlayerWindow inherits Window {
 
             if root.bar-audio-slot >= 0: VfmIconButton {
                 x: root.mx(root.tail-audio-x, root.icon-slot);
-                y: (parent.height - root.icon-slot) / 2;
+                y: (root.transport-height - root.icon-slot) / 2;
                 size: root.icon-slot;
                 icon: @image-url("../../../assets/icons/control/equalizer.svg");
                 tooltip-text: Strings.s_action_audio;
-                clicked => { root.audio-popover-show = !root.audio-popover-show; root.pin-chrome(); }
+                tooltip-flip: !Theme.rtl;
+                tooltip-above: true;
+                clicked => {
+                    root.context-menu-show = false;
+                    root.subtitle-popover-show = false; root.queue-show = false; root.sidebar-state.show = false;
+                    root.audio-popover-show = !root.audio-popover-show;
+                    if (root.audio-popover-show) { root.pin-chrome(); } else { root.unpin-chrome(); }
+                }
             }
             if root.bar-subtitle-slot >= 0: VfmIconButton {
                 x: root.mx(root.tail-subtitle-x, root.icon-slot);
-                y: (parent.height - root.icon-slot) / 2;
+                y: (root.transport-height - root.icon-slot) / 2;
                 size: root.icon-slot;
                 icon: @image-url("../../../assets/icons/control/subtitles.svg");
                 tooltip-text: Strings.s_action_subtitles;
-                clicked => { root.subtitle-popover-show = !root.subtitle-popover-show; root.pin-chrome(); }
+                tooltip-flip: !Theme.rtl;
+                tooltip-above: true;
+                clicked => {
+                    root.context-menu-show = false;
+                    root.audio-popover-show = false; root.queue-show = false; root.sidebar-state.show = false;
+                    root.subtitle-popover-show = !root.subtitle-popover-show;
+                    if (root.subtitle-popover-show) { root.pin-chrome(); } else { root.unpin-chrome(); }
+                }
             }
             if root.bar-settings-slot >= 0: VfmIconButton {
                 x: root.mx(root.tail-gear-x, root.icon-slot);
-                y: (parent.height - root.icon-slot) / 2;
+                y: (root.transport-height - root.icon-slot) / 2;
                 size: root.icon-slot;
                 icon: @image-url("../../../assets/icons/control/settings.svg");
                 tooltip-text: Strings.s_action_settings;
-                clicked => { root.toggle-settings(); }
+                tooltip-flip: !Theme.rtl;
+                tooltip-above: true;
+                clicked => {
+                    root.audio-popover-show = false; root.subtitle-popover-show = false; root.queue-show = false;
+                    root.toggle-settings();
+                }
             }
             if root.bar-queue-slot >= 0: VfmIconButton {
                 x: root.mx(root.tail-queue-x, root.icon-slot);
-                y: (parent.height - root.icon-slot) / 2;
+                y: (root.transport-height - root.icon-slot) / 2;
                 size: root.icon-slot;
                 icon: @image-url("../../../assets/icons/control/queue.svg");
                 tooltip-text: Strings.s_action_queue;
-                clicked => { root.toggle-queue(); }
+                tooltip-flip: !Theme.rtl;
+                tooltip-above: true;
+                clicked => {
+                    root.audio-popover-show = false; root.subtitle-popover-show = false; root.sidebar-state.show = false;
+                    root.toggle-queue();
+                }
             }
         }
 
@@ -875,10 +983,23 @@ export component PlayerWindow inherits Window {
             clicked => { root.chrome-hidden = false; root.reveal-chrome(); }
         }
 
+        // One click-away layer shields the video from every transient panel. Panels and
+        // menus sit above it and consume clicks on their own backgrounds.
+        if (root.context-menu-show || root.audio-popover-show || root.subtitle-popover-show
+            || root.queue-show || root.sidebar-state.show): Rectangle {
+            width: 100%; height: 100%;
+            z: 26;
+            TouchArea {
+                width: 100%; height: 100%;
+                clicked => { root.dismiss-transient(); }
+            }
+        }
+
         // ---------- right-click menu ----------
         VfmContextMenu {
-            x: min(root.context-x, root.width - self.width - Theme.space-2);
-            y: min(root.context-y, root.height - self.height - Theme.space-2);
+            x: clamp(root.context-x, Theme.space-2, max(Theme.space-2, root.width - self.width - Theme.space-2));
+            y: clamp(root.context-y, Theme.space-2, max(Theme.space-2, root.height - self.height - Theme.space-2));
+            menu-max-height: max(0px, root.height - 2 * Theme.space-2);
             z: 30;
             show: root.context-menu-show;
             items: root.context-items;
@@ -893,10 +1014,10 @@ export component PlayerWindow inherits Window {
         // the transport rather than a modal that blocks the video.
         if root.continue-show: Rectangle {
             x: (parent.width - self.width) / 2;
-            y: parent.height - Theme.player-bottombar-height - self.height - Theme.space-4;
-            width: 340px;
-            height: 100px;
-            z: 31;
+            y: max(Theme.player-topbar-height, parent.height - root.bar-height - self.height - Theme.space-4);
+            width: min(340px, parent.width - 2 * Theme.space-4);
+            height: 132px;
+            z: 20;
             border-radius: Theme.radius-lg;
             background: Theme.bg-elevated;
             border-width: Theme.border-width;
@@ -904,7 +1025,9 @@ export component PlayerWindow inherits Window {
             drop-shadow-blur: Theme.shadow-e2-blur;
             drop-shadow-color: Theme.shadow-color;
             drop-shadow-offset-y: Theme.shadow-e2-y;
+            TouchArea { width: 100%; height: 100%; }
             VerticalLayout {
+                width: 100%; height: 100%;
                 padding: Theme.space-3;
                 spacing: Theme.space-2;
                 Text {
@@ -946,115 +1069,185 @@ export component PlayerWindow inherits Window {
 
         // ---------- audio / subtitle track popovers (Phase 5) ----------
         if root.audio-popover-show: Rectangle {
-            x: root.mx(root.tail-audio-x - Theme.menu-width + root.icon-slot, Theme.menu-width);
-            y: parent.height - Theme.player-bottombar-height - Theme.menu-row-height * min(root.audio-track-names.length + 1, 8) - Theme.space-4;
-            width: Theme.menu-width;
-            height: Theme.menu-row-height * min(root.audio-track-names.length + 1, 8) + Theme.space-3;
+            x: clamp(root.mx(root.tail-audio-x - Theme.menu-width + root.icon-slot, self.width),
+                     Theme.space-2, max(Theme.space-2, parent.width - self.width - Theme.space-2));
+            y: max(Theme.player-topbar-height + Theme.space-2,
+                   parent.height - root.bar-height - self.height - Theme.space-4);
+            width: min(Theme.menu-width, parent.width - 2 * Theme.space-2);
+            height: min(320px, max(0px, parent.height - Theme.player-topbar-height - root.bar-height - 2 * Theme.space-4));
             z: 29;
             border-radius: Theme.radius-lg;
             background: Theme.bg-elevated;
             border-width: Theme.border-width;
             border-color: Theme.border-default;
-            VerticalLayout {
-                padding: Theme.space-1;
-                spacing: 0px;
-                Text {
-                    text: Strings.s_tracks_audio;
-                    color: Theme.text-secondary;
-                    font-family: Theme.font;
-                    font-size: Theme.text-2;
-                    height: Theme.menu-row-height - Theme.space-2;
-                    vertical-alignment: center;
-                    horizontal-alignment: Theme.rtl ? right : left;
-                }
-                for name[i] in root.audio-track-names: Rectangle {
-                    height: Theme.menu-row-height;
-                    border-radius: Theme.radius-md;
-                    background: i == root.audio-track-current ? Theme.accent-soft : (trackhover.has-hover ? Theme.bg-surface : transparent);
-                    HorizontalLayout {
-                        padding-left: Theme.space-3;
-                        Text { text: name; color: i == root.audio-track-current ? Theme.accent : Theme.text-body; font-family: Theme.font; font-size: Theme.text-3; vertical-alignment: center; }
+            clip: true;
+            TouchArea { width: 100%; height: 100%; }
+            Flickable {
+                width: 100%; height: 100%;
+                content-height: audio-layout.preferred-height;
+                audio-layout := VerticalLayout {
+                    width: parent.width;
+                    padding: Theme.space-1;
+                    spacing: 0px;
+                    Text {
+                        text: Strings.s_tracks_audio;
+                        color: Theme.text-secondary;
+                        font-family: Theme.font;
+                        font-size: Theme.text-2;
+                        height: Theme.menu-row-height - Theme.space-2;
+                        vertical-alignment: center;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                        overflow: elide;
                     }
-                    trackhover := TouchArea {
-                        width: 100%; height: 100%;
-                        clicked => { root.select-audio-track(i); root.audio-popover-show = false; root.unpin-chrome(); }
+                    for name[i] in root.audio-track-names: Rectangle {
+                        height: Theme.menu-row-height;
+                        border-radius: Theme.radius-md;
+                        background: i == root.audio-track-current ? Theme.accent-soft : (trackhover.has-hover ? Theme.bg-surface : transparent);
+                        HorizontalLayout {
+                            padding-left: Theme.space-3;
+                            padding-right: Theme.space-3;
+                            Text {
+                                text: name;
+                                color: i == root.audio-track-current ? Theme.accent : Theme.text-body;
+                                font-family: Theme.font;
+                                font-size: Theme.text-3;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                horizontal-alignment: Theme.rtl ? right : left;
+                                overflow: elide;
+                            }
+                        }
+                        trackhover := TouchArea {
+                            width: 100%; height: 100%;
+                            clicked => { root.select-audio-track(i); root.audio-popover-show = false; root.unpin-chrome(); }
+                        }
                     }
-                }
-                Rectangle {
-                    height: Theme.menu-row-height;
-                    border-radius: Theme.radius-md;
-                    background: trackoff.has-hover ? Theme.bg-surface : transparent;
-                    HorizontalLayout {
-                        padding-left: Theme.space-3;
-                        Text { text: Strings.s_tracks_off; color: Theme.text-secondary; font-family: Theme.font; font-size: Theme.text-3; vertical-alignment: center; }
-                    }
-                    trackoff := TouchArea {
-                        width: 100%; height: 100%;
-                        clicked => { root.select-audio-track(-1); root.audio-popover-show = false; root.unpin-chrome(); }
+                    Rectangle {
+                        height: Theme.menu-row-height;
+                        border-radius: Theme.radius-md;
+                        background: trackoff.has-hover ? Theme.bg-surface : transparent;
+                        HorizontalLayout {
+                            padding-left: Theme.space-3;
+                            padding-right: Theme.space-3;
+                            Text {
+                                text: Strings.s_tracks_off;
+                                color: Theme.text-secondary;
+                                font-family: Theme.font;
+                                font-size: Theme.text-3;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                horizontal-alignment: Theme.rtl ? right : left;
+                                overflow: elide;
+                            }
+                        }
+                        trackoff := TouchArea {
+                            width: 100%; height: 100%;
+                            clicked => { root.select-audio-track(-1); root.audio-popover-show = false; root.unpin-chrome(); }
+                        }
                     }
                 }
             }
         }
 
         if root.subtitle-popover-show: Rectangle {
-            x: root.mx(root.tail-subtitle-x - Theme.menu-width + root.icon-slot, Theme.menu-width);
-            y: parent.height - Theme.player-bottombar-height - Theme.menu-row-height * min(root.subtitle-track-names.length + 2, 8) - Theme.space-4;
-            width: Theme.menu-width;
-            height: Theme.menu-row-height * min(root.subtitle-track-names.length + 2, 8) + Theme.space-3;
+            x: clamp(root.mx(root.tail-subtitle-x - Theme.menu-width + root.icon-slot, self.width),
+                     Theme.space-2, max(Theme.space-2, parent.width - self.width - Theme.space-2));
+            y: max(Theme.player-topbar-height + Theme.space-2,
+                   parent.height - root.bar-height - self.height - Theme.space-4);
+            width: min(Theme.menu-width, parent.width - 2 * Theme.space-2);
+            height: min(320px, max(0px, parent.height - Theme.player-topbar-height - root.bar-height - 2 * Theme.space-4));
             z: 29;
             border-radius: Theme.radius-lg;
             background: Theme.bg-elevated;
             border-width: Theme.border-width;
             border-color: Theme.border-default;
-            VerticalLayout {
-                padding: Theme.space-1;
-                spacing: 0px;
-                Text {
-                    text: Strings.s_tracks_subtitles;
-                    color: Theme.text-secondary;
-                    font-family: Theme.font;
-                    font-size: Theme.text-2;
-                    height: Theme.menu-row-height - Theme.space-2;
-                    vertical-alignment: center;
-                    horizontal-alignment: Theme.rtl ? right : left;
-                }
-                for name[i] in root.subtitle-track-names: Rectangle {
-                    height: Theme.menu-row-height;
-                    border-radius: Theme.radius-md;
-                    background: i == root.subtitle-track-current ? Theme.accent-soft : (strackhover.has-hover ? Theme.bg-surface : transparent);
-                    HorizontalLayout {
-                        padding-left: Theme.space-3;
-                        Text { text: name; color: i == root.subtitle-track-current ? Theme.accent : Theme.text-body; font-family: Theme.font; font-size: Theme.text-3; vertical-alignment: center; }
+            clip: true;
+            TouchArea { width: 100%; height: 100%; }
+            Flickable {
+                width: 100%; height: 100%;
+                content-height: subtitle-layout.preferred-height;
+                subtitle-layout := VerticalLayout {
+                    width: parent.width;
+                    padding: Theme.space-1;
+                    spacing: 0px;
+                    Text {
+                        text: Strings.s_tracks_subtitles;
+                        color: Theme.text-secondary;
+                        font-family: Theme.font;
+                        font-size: Theme.text-2;
+                        height: Theme.menu-row-height - Theme.space-2;
+                        vertical-alignment: center;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                        overflow: elide;
                     }
-                    strackhover := TouchArea {
-                        width: 100%; height: 100%;
-                        clicked => { root.select-subtitle-track(i); root.subtitle-popover-show = false; root.unpin-chrome(); }
+                    for name[i] in root.subtitle-track-names: Rectangle {
+                        height: Theme.menu-row-height;
+                        border-radius: Theme.radius-md;
+                        background: i == root.subtitle-track-current ? Theme.accent-soft : (strackhover.has-hover ? Theme.bg-surface : transparent);
+                        HorizontalLayout {
+                            padding-left: Theme.space-3;
+                            padding-right: Theme.space-3;
+                            Text {
+                                text: name;
+                                color: i == root.subtitle-track-current ? Theme.accent : Theme.text-body;
+                                font-family: Theme.font;
+                                font-size: Theme.text-3;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                horizontal-alignment: Theme.rtl ? right : left;
+                                overflow: elide;
+                            }
+                        }
+                        strackhover := TouchArea {
+                            width: 100%; height: 100%;
+                            clicked => { root.select-subtitle-track(i); root.subtitle-popover-show = false; root.unpin-chrome(); }
+                        }
                     }
-                }
-                Rectangle {
-                    height: Theme.menu-row-height;
-                    border-radius: Theme.radius-md;
-                    background: stroff.has-hover ? Theme.bg-surface : transparent;
-                    HorizontalLayout {
-                        padding-left: Theme.space-3;
-                        Text { text: Strings.s_tracks_off; color: Theme.text-secondary; font-family: Theme.font; font-size: Theme.text-3; vertical-alignment: center; }
+                    Rectangle {
+                        height: Theme.menu-row-height;
+                        border-radius: Theme.radius-md;
+                        background: stroff.has-hover ? Theme.bg-surface : transparent;
+                        HorizontalLayout {
+                            padding-left: Theme.space-3;
+                            padding-right: Theme.space-3;
+                            Text {
+                                text: Strings.s_tracks_off;
+                                color: Theme.text-secondary;
+                                font-family: Theme.font;
+                                font-size: Theme.text-3;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                horizontal-alignment: Theme.rtl ? right : left;
+                                overflow: elide;
+                            }
+                        }
+                        stroff := TouchArea {
+                            width: 100%; height: 100%;
+                            clicked => { root.select-subtitle-track(-1); root.subtitle-popover-show = false; root.unpin-chrome(); }
+                        }
                     }
-                    stroff := TouchArea {
-                        width: 100%; height: 100%;
-                        clicked => { root.select-subtitle-track(-1); root.subtitle-popover-show = false; root.unpin-chrome(); }
-                    }
-                }
-                Rectangle {
-                    height: Theme.menu-row-height;
-                    border-radius: Theme.radius-md;
-                    background: loadhover.has-hover ? Theme.bg-surface : transparent;
-                    HorizontalLayout {
-                        padding-left: Theme.space-3;
-                        Text { text: Strings.s_subtitle_external; color: Theme.accent; font-family: Theme.font; font-size: Theme.text-3; vertical-alignment: center; }
-                    }
-                    loadhover := TouchArea {
-                        width: 100%; height: 100%;
-                        clicked => { root.load-subtitles(); root.subtitle-popover-show = false; root.unpin-chrome(); }
+                    Rectangle {
+                        height: Theme.menu-row-height;
+                        border-radius: Theme.radius-md;
+                        background: loadhover.has-hover ? Theme.bg-surface : transparent;
+                        HorizontalLayout {
+                            padding-left: Theme.space-3;
+                            padding-right: Theme.space-3;
+                            Text {
+                                text: Strings.s_subtitle_external;
+                                color: Theme.accent;
+                                font-family: Theme.font;
+                                font-size: Theme.text-3;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                horizontal-alignment: Theme.rtl ? right : left;
+                                overflow: elide;
+                            }
+                        }
+                        loadhover := TouchArea {
+                            width: 100%; height: 100%;
+                            clicked => { root.load-subtitles(); root.subtitle-popover-show = false; root.unpin-chrome(); }
+                        }
                     }
                 }
             }
@@ -1067,11 +1260,12 @@ export component PlayerWindow inherits Window {
             current-index: root.queue-current;
             view-width: root.width;
             view-height: root.height;
+            bottombar-height: root.bar-height;
             play-at(i) => { root.queue-play-at(i); }
             remove-at(i) => { root.queue-remove-at(i); }
             move-row(a, b) => { root.queue-move(a, b); }
             clear => { root.queue-clear(); }
-            close => { root.queue-show = false; }
+            close => { root.queue-show = false; root.unpin-chrome(); }
         }
 
         // ---------- right sidebar (Phase 6) ----------
@@ -1081,39 +1275,33 @@ export component PlayerWindow inherits Window {
             eq-options: root.eq-options;
             audio-device-options: root.audio-device-options;
             aspect-options: root.aspect-options;
+            subtitle-track-options: root.subtitle-track-options;
+            subtitle-language-options: root.subtitle-language-options;
+            eq-bands: root.eq-bands;
             chapter-rows: root.chapter-rows;
             bookmark-rows: root.bookmark-rows;
             metadata-rows: root.metadata-rows;
             bookmark-index <=> root.bookmark-index;
             view-width: root.width;
             view-height: root.height;
+            bottombar-height: root.bar-height;
             preview-frame: root.video-frame;
             close => { root.sidebar-state.show = false; root.unpin-chrome(); }
             setting-changed(key, value) => { root.sidebar-setting-changed(key, value); }
             toggle-changed(key, value) => { root.sidebar-toggle-changed(key, value); }
             option-changed(key, index) => { root.sidebar-option-changed(key, index); }
+            subtitle-track-selected(index) => { root.sidebar-track-selected(index); }
+            subtitle-language-selected(index) => { root.sidebar-language-selected(index); }
+            eq-band-changed(index, value) => { root.sidebar-eq-band-changed(index, value); }
+            open-advanced-settings(category) => { root.open-advanced-settings(category); }
             preset-action(action, index) => { root.preset-action(action, index); }
             timeline-action(action, index) => { root.timeline-action(action, index); }
         }
 
-        // ---------- seek thumbnail preview (Phase 5) ----------
-        if root.seek-thumbnail-show && root.seek-thumbnail.width > 0: Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: parent.height - Theme.player-bottombar-height - Theme.thumbnail-height - Theme.space-4;
-            width: Theme.thumbnail-width;
-            height: Theme.thumbnail-height;
-            z: 24;
-            border-radius: Theme.radius-md;
-            border-width: Theme.border-width;
-            border-color: Theme.border-default;
-            background: Theme.bg-video;
-            clip: true;
-            Image {
-                width: 100%; height: 100%;
-                source: root.seek-thumbnail;
-                image-fit: ImageFit.cover;
-            }
-        }
+        // ---------- seek thumbnail preview ----------
+        // Drawn by VfmSeekBar itself (see components.slint) so the frame and its timecode
+        // share one position, one visibility state and one motion, and so the card goes away
+        // with the bars instead of being stranded over the picture.
 
         // ---------- OpenSubtitles search (Phase 7) ----------
         if root.subs-dialog-show: Rectangle {
@@ -1124,9 +1312,8 @@ export component PlayerWindow inherits Window {
             Rectangle {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
-                width: 480px;
-                // Grows with the result list instead of leaving a fixed empty area.
-                height: min(560px, 300px + root.subs-rows.length * 48px);
+                width: min(480px, parent.width - 2 * Theme.space-4);
+                height: min(560px, parent.height - 2 * Theme.space-4);
                 border-radius: Theme.radius-lg;
                 background: Theme.bg-elevated;
                 border-width: Theme.border-width;
@@ -1184,7 +1371,8 @@ export component PlayerWindow inherits Window {
                     }
                     Flickable {
                         vertical-stretch: 1;
-                        content-height: max(self.height, root.subs-rows.length * 48px);
+                        content-height: max(self.height, root.subs-rows.length * 48px
+                            + max(0px, root.subs-rows.length * Theme.space-1 - Theme.space-1));
                         VerticalLayout {
                             spacing: Theme.space-1;
                             for row[i] in root.subs-rows: Rectangle {
@@ -1233,7 +1421,7 @@ export component PlayerWindow inherits Window {
         if root.osd-show: Rectangle {
             x: (parent.width - self.width) / 2;
             y: parent.height / 2 - Theme.space-7;
-            width: Theme.tooltip-width + Theme.space-6;
+            width: min(Theme.tooltip-width + Theme.space-6, parent.width - 2 * Theme.space-4);
             height: Theme.control-height-lg;
             z: 25;
             border-radius: Theme.radius-lg;
@@ -1251,7 +1439,11 @@ export component PlayerWindow inherits Window {
                     background: Theme.accent;
                     Text { text: root.osd-key; color: Theme.text-on-accent; font-family: Theme.font; font-size: Theme.text-1; horizontal-alignment: center; vertical-alignment: center; }
                 }
-                Text { text: root.osd-action; color: Theme.text-primary; font-family: Theme.font; font-size: Theme.text-3; vertical-alignment: center; }
+                Text {
+                    text: root.osd-action; color: Theme.text-primary; font-family: Theme.font; font-size: Theme.text-3;
+                    vertical-alignment: center; horizontal-stretch: 1;
+                    horizontal-alignment: Theme.rtl ? right : left; overflow: elide;
+                }
             }
         }
 
@@ -1259,7 +1451,7 @@ export component PlayerWindow inherits Window {
         if root.subtitle-empty: Rectangle {
             x: (parent.width - self.width) / 2;
             y: parent.height / 2 - Theme.space-7;
-            width: Theme.tooltip-width + Theme.space-7;
+            width: min(Theme.tooltip-width + Theme.space-7, parent.width - 2 * Theme.space-4);
             height: Theme.control-height-lg;
             z: 28;
             border-radius: Theme.radius-lg;
@@ -1277,6 +1469,8 @@ export component PlayerWindow inherits Window {
                     font-size: Theme.text-2;
                     horizontal-stretch: 1;
                     vertical-alignment: center;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                    overflow: elide;
                 }
                 VfmButton {
                     text: Strings.s_action_search;
@@ -1289,7 +1483,7 @@ export component PlayerWindow inherits Window {
         if root.drop-scan-active: Rectangle {
             x: (parent.width - self.width) / 2;
             y: Theme.space-4;
-            width: Theme.tooltip-width + Theme.space-7;
+            width: min(Theme.tooltip-width + Theme.space-7, parent.width - 2 * Theme.space-4);
             height: Theme.control-height-lg;
             z: 30;
             border-radius: Theme.radius-lg;
@@ -1307,6 +1501,8 @@ export component PlayerWindow inherits Window {
                     font-size: Theme.text-3;
                     vertical-alignment: center;
                     horizontal-stretch: 1;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                    overflow: elide;
                 }
                 VfmButton {
                     text: Strings.s_action_cancel;
@@ -1321,11 +1517,15 @@ export component PlayerWindow inherits Window {
             z: 20;
             background: Theme.bg-overlay;
             Text {
+                x: Theme.space-6;
+                width: parent.width - 2 * Theme.space-6;
+                height: parent.height;
                 text: root.drop-hint != "" ? root.drop-hint : Strings.s_gallery_drop_hint;
                 color: Theme.accent;
                 font-family: Theme.font;
                 font-size: Theme.text-6;
                 font-weight: 600;
+                wrap: word-wrap;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }

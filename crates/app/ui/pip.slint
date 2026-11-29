@@ -2,6 +2,7 @@
 // No libVLC calls here; Rust mirrors the shared image onto both surfaces.
 
 import { Theme } from "theme.slint";
+import { Keys } from "components.slint";
 import { Strings } from "strings.slint";
 
 export component PipWindow inherits Window {
@@ -25,13 +26,15 @@ export component PipWindow inherits Window {
     callback toggle-play();
     callback close-pip();
     callback toggle-fullscreen();
+    callback canonical-combo(string, bool, bool, bool) -> string;
 
     pip-keys := FocusScope {
         width: 100%; height: 100%;
         key-pressed(event) => {
-            if (event.text == " " || event.text == "Space") { root.toggle-play(); return accept; }
-            if (event.text == "f" || event.text == "F") { root.toggle-fullscreen(); return accept; }
-            if (event.text == "Escape") { root.close-pip(); return accept; }
+            if (Keys.is-escape(event.text)) { root.close-pip(); return accept; }
+            let combo = root.canonical-combo(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt);
+            if (combo == "Space") { root.toggle-play(); return accept; }
+            if (combo == "F") { root.toggle-fullscreen(); return accept; }
             reject
         }
 
@@ -42,6 +45,12 @@ export component PipWindow inherits Window {
                 width: 100%; height: 100%;
                 source: root.video-frame;
                 image-fit: ImageFit.contain;
+            }
+            TouchArea {
+                width: 100%; height: 100%;
+                mouse-cursor: pointer;
+                clicked => { root.toggle-play(); }
+                double-clicked => { root.toggle-fullscreen(); }
             }
         }
 
@@ -62,12 +71,15 @@ export component PipWindow inherits Window {
                         overflow: elide;
                         horizontal-stretch: 1;
                         vertical-alignment: center;
+                        horizontal-alignment: Theme.rtl ? right : left;
                     }
                     Rectangle {
                         width: Theme.control-height-sm; height: Theme.control-height-sm;
                         border-radius: Theme.radius-sm;
                         background: Theme.bg-surface;
                         Image {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
                             width: Theme.icon-size-sm; height: Theme.icon-size-sm;
                             source: @image-url("../../../assets/icons/control/close.svg");
                         }
@@ -82,7 +94,8 @@ export component PipWindow inherits Window {
             width: 100%; height: Theme.focus-width;
             background: Theme.border-default;
             Rectangle {
-                width: root.seek-position * parent.width;
+                x: Theme.rtl ? parent.width - self.width : 0px;
+                width: clamp(root.seek-position, 0, 1) * parent.width;
                 height: 100%;
                 background: Theme.accent;
             }

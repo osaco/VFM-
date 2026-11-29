@@ -8,8 +8,28 @@ use std::path::{Component, Path, PathBuf};
 use crate::{LibraryStore, SubtitleSession};
 use serde::{Deserialize, Serialize};
 
+/// Parse `#rrggbb` (the leading `#` is optional) into RGB channels.
+/// Empty or malformed text yields `None`, which the session reads as "as authored".
+pub fn parse_hex_rgb(text: &str) -> Option<(u8, u8, u8)> {
+    let hex = text.trim().trim_start_matches('#');
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let channel = |range: std::ops::Range<usize>| u8::from_str_radix(&hex[range], 16).ok();
+    Some((channel(0..2)?, channel(2..4)?, channel(4..6)?))
+}
+
+/// Render RGB channels as the `#rrggbb` form presets store.
+pub fn format_hex_rgb(rgb: (u8, u8, u8)) -> String {
+    format!("#{:02x}{:02x}{:02x}", rgb.0, rgb.1, rgb.2)
+}
+
 /// Subtitle part of a saved preset.
+///
+/// `serde(default)` keeps presets written before the appearance fields existed readable:
+/// every missing key falls back to `Default` instead of failing the whole payload.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SubtitlePreset {
     pub enabled: bool,
     pub delay_ms: i64,
@@ -22,6 +42,16 @@ pub struct SubtitlePreset {
     pub position: f32,
     pub outline: f32,
     pub default_language: String,
+    /// Subtitle clock multiplier (0.5–2.0) used to chase drift.
+    pub speed: f32,
+    /// Extra on-screen time added to every cue, in milliseconds.
+    pub duration_ms: i64,
+    /// Font family override; empty means "as authored".
+    pub font_family: String,
+    /// Text colour as `#rrggbb`; empty means "as authored".
+    pub text_color: String,
+    /// Outline colour as `#rrggbb`; empty means "as authored".
+    pub outline_color: String,
 }
 
 impl Default for SubtitlePreset {
@@ -35,6 +65,11 @@ impl Default for SubtitlePreset {
             position: 0.1,
             outline: 1.0,
             default_language: "Auto".into(),
+            speed: 1.0,
+            duration_ms: 0,
+            font_family: String::new(),
+            text_color: String::new(),
+            outline_color: String::new(),
         }
     }
 }
@@ -171,6 +206,16 @@ impl PresetPayload {
         // Cues are authored around 0.1; the session stores an offset from that baseline.
         session.position_offset = (self.subtitle.position - 0.1).clamp(-0.1, 0.9);
         session.enabled = self.subtitle.enabled;
+        session.speed = if self.subtitle.speed > 0.0 {
+            self.subtitle.speed.clamp(0.5, 2.0)
+        } else {
+            1.0
+        };
+        session.duration_ms = self.subtitle.duration_ms.clamp(-3000, 5000);
+        session.font_family =
+            Some(self.subtitle.font_family.clone()).filter(|f| !f.trim().is_empty());
+        session.text_color = parse_hex_rgb(&self.subtitle.text_color);
+        session.outline_color = parse_hex_rgb(&self.subtitle.outline_color);
     }
 }
 

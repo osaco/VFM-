@@ -432,6 +432,29 @@ pub fn shift_cues(cues: &mut [Cue], delta_ms: i64) {
     }
 }
 
+/// Like `cue_at`, but the window can be widened (positive `extra_ms`) or narrowed
+/// (negative) at the end. Used by the sidebar's Duration control, where a cue must stay
+/// visible past its authored end without shifting the start.
+fn cue_covering(cues: &[Cue], time_ms: i64, extra_ms: i64) -> Option<&Cue> {
+    let mut low = 0usize;
+    let mut high = cues.len();
+    while low < high {
+        let mid = (low + high) / 2;
+        if cues[mid].start_ms <= time_ms {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    if low == 0 {
+        return None;
+    }
+    let candidate = &cues[low - 1];
+    let start = candidate.start_ms;
+    let end = (candidate.end_ms + extra_ms).max(start - 1);
+    (time_ms >= start && time_ms <= end).then_some(candidate)
+}
+
 /// Binary search for the active cue at `time_ms`. Requires cues sorted by `start_ms`.
 pub fn cue_at(cues: &[Cue], time_ms: i64) -> Option<&Cue> {
     let mut low = 0usize;
@@ -595,6 +618,17 @@ pub struct SubtitleSession {
     pub override_size: bool,
     pub base_size_px: f32,
     pub enabled: bool,
+    /// Subtitle clock multiplier used to chase drift: 1.0 = as authored, 1.05 makes every
+    /// later cue arrive 5% earlier relative to its cue time. Clamped to 0.5..=2.0.
+    pub speed: f32,
+    /// Extra time (ms) each cue stays on screen; negative values shorten it.
+    pub duration_ms: i64,
+    /// Overrides the authored font family when set (Appearance panel).
+    pub font_family: Option<String>,
+    /// Overrides the authored text colour when set.
+    pub text_color: Option<(u8, u8, u8)>,
+    /// Overrides the authored outline colour when set.
+    pub outline_color: Option<(u8, u8, u8)>,
 }
 
 impl Default for SubtitleSession {
@@ -607,6 +641,11 @@ impl Default for SubtitleSession {
             override_size: false,
             base_size_px: 28.0,
             enabled: true,
+            speed: 1.0,
+            duration_ms: 0,
+            font_family: None,
+            text_color: None,
+            outline_color: None,
         }
     }
 }
@@ -661,8 +700,18 @@ impl SubtitleSession {
         if !self.enabled {
             return None;
         }
-        let shifted = time_ms - self.delay_ms;
-        let source = cue_at(&self.cues, shifted)?;
+        // The clock scale chases drift: the authored cue time is reached at
+        // `delay + cue / speed`, so raising speed pulls later cues forward.
+        let speed = if self.speed.is_finite() && self.speed > 0.0 {
+            self.speed.clamp(0.5, 2.0)
+        } else {
+            1.0
+        };
+        let extra_ms = self.duration_ms;
+        // Display time -> authored cue time: the delay postpones every cue, and a
+        // faster clock reaches each authored timestamp sooner.
+        let shifted = (((time_ms - self.delay_ms) as f32) * speed).round() as i64;
+        let source = cue_covering(&self.cues, shifted, extra_ms)?;
         let mut style = source.style.clone();
         if self.override_size {
             style.font_size_px = None;
@@ -671,10 +720,20 @@ impl SubtitleSession {
             style.relative_size *= self.size_scale;
         }
         style.position = (style.position + self.position_offset).clamp(0.0, 1.0);
+        if let Some(font) = self.font_family.as_ref().filter(|f| !f.trim().is_empty()) {
+            style.font_family = font.clone();
+        }
+        if let Some(color) = self.text_color {
+            style.color = color;
+        }
+        if let Some(color) = self.outline_color {
+            style.outline_color = color;
+        }
+        let scale = |ms: i64| -> i64 { self.delay_ms + ((ms as f32) / speed).round() as i64 };
         Some(TimedCue {
             index: source.index,
-            start_ms: source.start_ms + self.delay_ms,
-            end_ms: source.end_ms + self.delay_ms,
+            start_ms: scale(source.start_ms),
+            end_ms: scale(source.end_ms) + extra_ms,
             text: source.text.clone(),
             style,
         })

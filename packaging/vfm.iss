@@ -28,7 +28,8 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-UninstallDisplayIcon={app}\VFM.exe
+SetupIconFile={#SourceDir}\vfm.ico
+UninstallDisplayIcon={app}\vfm.ico
 LicenseFile={#SourceDir}\THIRD_PARTY_LICENSES.md
 
 [Languages]
@@ -36,16 +37,16 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "arabic"; MessagesFile: "compiler:Languages\Arabic.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checked
 Name: "associate"; Description: "Associate video and audio files with VFM"; GroupDescription: "File associations:"; Flags: unchecked
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\VFM"; Filename: "{app}\VFM.exe"
-Name: "{group}\{cm:UninstallProgram,VFM}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\VFM"; Filename: "{app}\VFM.exe"; Tasks: desktopicon
+Name: "{group}\VFM"; Filename: "{app}\VFM.exe"; IconFilename: "{app}\vfm.ico"
+Name: "{group}\{cm:UninstallProgram,VFM}"; Filename: "{uninstallexe}"; IconFilename: "{app}\vfm.ico"
+Name: "{autodesktop}\VFM"; Filename: "{app}\VFM.exe"; IconFilename: "{app}\vfm.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\VFM.exe"; Parameters: "--associate"; Flags: runhidden; Tasks: associate

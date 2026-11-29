@@ -19,11 +19,122 @@ fn normalise(value: f32, min: f32, max: f32) -> f32 {
 }
 
 pub fn delay_ms(value: f32) -> i64 {
-    ((clamp01(value) * 2.0 - 1.0) * 2000.0).round() as i64
+    ((clamp01(value) * 2.0 - 1.0) * 10_000.0).round() as i64
 }
 
 pub fn delay_slider(ms: i64) -> f32 {
-    normalise(ms.clamp(-2000, 2000) as f32, -2000.0, 2000.0)
+    normalise(ms.clamp(-10_000, 10_000) as f32, -10_000.0, 10_000.0)
+}
+
+/// Subtitle clock multiplier: 1.0 = as authored, up to 2.0 pulls later cues forward.
+pub fn subtitle_speed(value: f32) -> f32 {
+    0.5 + clamp01(value) * 1.5
+}
+
+pub fn subtitle_speed_slider(speed: f32) -> f32 {
+    normalise(speed, 0.5, 2.0)
+}
+
+/// Extra on-screen time per cue: -3 s (shorter) … +5 s (longer).
+pub fn subtitle_duration_ms(value: f32) -> i64 {
+    (-3000.0 + clamp01(value) * 8000.0).round() as i64
+}
+
+pub fn subtitle_duration_slider(ms: i64) -> f32 {
+    normalise(ms.clamp(-3000, 5000) as f32, -3000.0, 5000.0)
+}
+
+/// Equalizer gain mapping shared by the preamp and every band: 0..1 → −20..+20 dB.
+pub fn eq_gain_db(value: f32) -> f32 {
+    clamp01(value) * 40.0 - 20.0
+}
+
+pub fn eq_gain_slider(db: f32) -> f32 {
+    normalise(db, -20.0, 20.0)
+}
+/// Look strengths arrive as 0..1 slider positions and become integer percentages.
+pub fn percent(value: f32) -> u8 {
+    (clamp01(value) * 100.0).round() as u8
+}
+
+/// Crop in pixels. 0 means no crop, and the sliders stop at 200 px.
+pub fn crop_px(value: f32) -> u32 {
+    (clamp01(value) * 200.0).round() as u32
+}
+
+pub fn posterize_level(value: f32) -> u8 {
+    (2.0 + (clamp01(value) * 30.0).round()) as u8
+}
+
+pub fn posterize_slider(level: u8) -> f32 {
+    normalise(f32::from(level.clamp(2, 32)), 2.0, 32.0)
+}
+
+/// Everything the frame pipeline needs to paint the look, in one place.
+pub fn video_look(state: &SidebarState) -> vfm_core::VideoLook {
+    vfm_core::VideoLook {
+        crop_top: crop_px(state.video_crop_top),
+        crop_bottom: crop_px(state.video_crop_bottom),
+        crop_left: crop_px(state.video_crop_left),
+        crop_right: crop_px(state.video_crop_right),
+        sharpen: percent(state.video_sharpen),
+        posterize: if state.video_posterize_on {
+            posterize_level(state.video_posterize)
+        } else {
+            0
+        },
+        sepia: percent(state.video_sepia),
+        grain: percent(state.video_grain),
+    }
+}
+
+/// Subtitle appearance palettes. Kept in the same order as `subtitle-colors` in
+/// `sidebar.slint`; index 0 means "as authored" and has no colour.
+pub const SUBTITLE_FONT_LABELS: &[&str] = &["Auto", "Inter", "Noto Sans Arabic"];
+pub const SUBTITLE_PALETTE: [Option<(u8, u8, u8)>; 8] = [
+    None,
+    Some((0xFF, 0xFF, 0xFF)),
+    Some((0x00, 0x00, 0x00)),
+    Some((0xFF, 0xE0, 0x66)),
+    Some((0x4D, 0xD2, 0xFF)),
+    Some((0x7B, 0xED, 0x9F)),
+    Some((0xFF, 0x9F, 0xF3)),
+    Some((0xFF, 0xB3, 0x66)),
+];
+
+pub fn color_index_for(hex: &str) -> i32 {
+    let Some(rgb) = vfm_core::presets::parse_hex_rgb(hex) else {
+        return 0;
+    };
+    SUBTITLE_PALETTE
+        .iter()
+        .position(|entry| *entry == Some(rgb))
+        .map(|index| index as i32)
+        .unwrap_or(0)
+}
+
+pub fn color_hex_at(index: i32) -> String {
+    SUBTITLE_PALETTE
+        .get(index.max(0) as usize)
+        .and_then(|entry| *entry)
+        .map(vfm_core::presets::format_hex_rgb)
+        .unwrap_or_default()
+}
+
+pub fn font_index_for(family: &str) -> i32 {
+    SUBTITLE_FONT_LABELS
+        .iter()
+        .position(|label| label.eq_ignore_ascii_case(family.trim()))
+        .map(|index| index as i32)
+        .unwrap_or(0)
+}
+
+pub fn font_family_at(index: i32) -> String {
+    SUBTITLE_FONT_LABELS
+        .get(index.max(0) as usize)
+        .filter(|label| !label.eq_ignore_ascii_case("Auto"))
+        .map(|label| label.to_string())
+        .unwrap_or_default()
 }
 
 pub fn audio_delay_ms(value: f32) -> i64 {
@@ -144,7 +255,6 @@ pub fn default_state() -> SidebarState {
         preset_scope_label: s(i18n::translate(language, "preset.scope-global")),
         subtitle_font_name: s("Inter"),
         subtitle_language_name: s("Auto"),
-        audio_filters_label: s("—"),
         subtitle_delay: delay_slider(0),
         subtitle_size: size_slider(1.0),
         subtitle_position: 0.1,
@@ -155,10 +265,20 @@ pub fn default_state() -> SidebarState {
         subtitle_outline_label: s(""),
         subtitle_relative: true,
         subtitle_timeline: true,
+        subtitle_track_index: 0,
+        subtitle_language_index: 0,
+        subtitle_font_index: 0,
+        subtitle_color_index: 0,
+        subtitle_outline_color_index: 0,
+        subtitle_speed: subtitle_speed_slider(1.0),
+        subtitle_duration: subtitle_duration_slider(0),
+        subtitle_speed_label: s(""),
+        subtitle_duration_label: s(""),
+        subtitle_format_label: s("—"),
         audio_delay: audio_delay_slider(0),
         audio_delay_label: s(""),
-        audio_normalize: false,
-        audio_surround: false,
+        eq_preamp: eq_gain_slider(0.0),
+        eq_preamp_label: s(""),
         brightness: brightness_slider(1.0),
         contrast: contrast_slider(1.0),
         saturation: saturation_slider(1.0),
@@ -179,6 +299,16 @@ pub fn default_state() -> SidebarState {
         sleep_label: s(""),
         waveform: false,
         metadata: false,
+        video_posterize_on: false,
+        video_crop_top: 0.0,
+        video_crop_bottom: 0.0,
+        video_crop_left: 0.0,
+        video_crop_right: 0.0,
+        video_sharpen: 0.0,
+        video_posterize: posterize_slider(4),
+        video_sepia: 0.0,
+        video_grain: 0.0,
+        video_fx_labels: ModelRc::new(VecModel::from(Vec::<SharedString>::new())),
     };
     refresh_labels(&mut state);
     state
@@ -199,6 +329,12 @@ pub fn refresh_labels(state: &mut SidebarState) {
     state.subtitle_size_label = s(size);
     state.subtitle_position_label = s(format!("{:.0}%", position(state.subtitle_position) * 100.0));
     state.subtitle_outline_label = s(format!("{:.1} px", outline(state.subtitle_outline)));
+    state.subtitle_speed_label = s(format!("{:.2}×", subtitle_speed(state.subtitle_speed)));
+    state.subtitle_duration_label = s(format!(
+        "{:+.2} s",
+        subtitle_duration_ms(state.subtitle_duration) as f32 / 1000.0
+    ));
+    state.eq_preamp_label = s(format!("{:+.1} dB", eq_gain_db(state.eq_preamp)));
     state.audio_delay_label = s(format!(
         "{:+0.2} s",
         audio_delay_ms(state.audio_delay) as f32 / 1000.0
@@ -215,18 +351,18 @@ pub fn refresh_labels(state: &mut SidebarState) {
     } else {
         s(format!("{} min", sleep_minutes(state.sleep_minutes)))
     };
-    let mut filters = Vec::new();
-    if state.audio_normalize {
-        filters.push(i18n::translate(language, "sidebar.audio.normalize"));
-    }
-    if state.audio_surround {
-        filters.push(i18n::translate(language, "sidebar.audio.surround"));
-    }
-    state.audio_filters_label = s(if filters.is_empty() {
-        i18n::translate(language, "tracks.off").to_string()
-    } else {
-        filters.join(", ")
-    });
+    // Phase 4: one label per look slider, in the order the panel indexes them.
+    let video_fx: Vec<SharedString> = vec![
+        s(format!("{} px", crop_px(state.video_crop_top))),
+        s(format!("{} px", crop_px(state.video_crop_bottom))),
+        s(format!("{} px", crop_px(state.video_crop_left))),
+        s(format!("{} px", crop_px(state.video_crop_right))),
+        s(format!("{}%", percent(state.video_sharpen))),
+        s(format!("{}", posterize_level(state.video_posterize))),
+        s(format!("{}%", percent(state.video_sepia))),
+        s(format!("{}%", percent(state.video_grain))),
+    ];
+    state.video_fx_labels = ModelRc::new(VecModel::from(video_fx));
 }
 
 /// Human-readable scope label: where a preset applies, and where a new one lands.
@@ -261,6 +397,11 @@ pub fn snapshot_payload(state: &SidebarState) -> PresetPayload {
             position: position(state.subtitle_position),
             outline: outline(state.subtitle_outline),
             default_language: state.subtitle_language_name.to_string(),
+            speed: subtitle_speed(state.subtitle_speed),
+            duration_ms: subtitle_duration_ms(state.subtitle_duration),
+            font_family: font_family_at(state.subtitle_font_index),
+            text_color: color_hex_at(state.subtitle_color_index),
+            outline_color: color_hex_at(state.subtitle_outline_color_index),
         },
         audio: AudioPreset {
             delay_ms: audio_delay_ms(state.audio_delay),
@@ -270,8 +411,10 @@ pub fn snapshot_payload(state: &SidebarState) -> PresetPayload {
                 .copied()
                 .unwrap_or("Flat")
                 .into(),
-            normalize_volume: state.audio_normalize,
-            headphone_surround: state.audio_surround,
+            // libVLC 3 cannot load `normalize`/`spatializer` on this engine, so the
+            // sidebar no longer offers them; old presets keep the fields harmlessly.
+            normalize_volume: false,
+            headphone_surround: false,
         },
         video: VideoPreset {
             brightness: brightness(state.brightness),
@@ -311,11 +454,18 @@ pub fn apply_payload_to_state(state: &mut SidebarState, payload: &PresetPayload)
     state.subtitle_outline = outline_slider(payload.subtitle.outline);
     state.subtitle_relative = relative;
     state.subtitle_language_name = s(payload.subtitle.default_language.clone());
+    state.subtitle_speed = subtitle_speed_slider(if payload.subtitle.speed > 0.0 {
+        payload.subtitle.speed
+    } else {
+        1.0
+    });
+    state.subtitle_duration = subtitle_duration_slider(payload.subtitle.duration_ms);
+    state.subtitle_font_index = font_index_for(&payload.subtitle.font_family);
+    state.subtitle_color_index = color_index_for(&payload.subtitle.text_color);
+    state.subtitle_outline_color_index = color_index_for(&payload.subtitle.outline_color);
 
     state.audio_delay = audio_delay_slider(payload.audio.delay_ms);
     state.eq_index = payload.audio.equalizer_index() as i32;
-    state.audio_normalize = payload.audio.normalize_volume;
-    state.audio_surround = payload.audio.headphone_surround;
 
     state.brightness = brightness_slider(payload.video.brightness);
     state.contrast = contrast_slider(payload.video.contrast);
@@ -435,6 +585,25 @@ mod tests {
         for ms in [-1000, -125, 0, 500, 1000] {
             assert_eq!(audio_delay_ms(audio_delay_slider(ms)), ms);
         }
+    }
+
+    #[test]
+    fn phase_four_look_ranges_match_the_frame_pipeline() {
+        assert_eq!(crop_px(0.0), 0);
+        assert_eq!(crop_px(1.0), 200);
+        assert_eq!(posterize_level(0.0), 2);
+        assert_eq!(posterize_level(1.0), 32);
+        assert_eq!(percent(0.0), 0);
+        assert_eq!(percent(1.0), 100);
+        let mut state = default_state();
+        assert!(video_look(&state).is_identity());
+        state.video_sepia = 1.0;
+        state.video_crop_top = 1.0;
+        state.video_posterize_on = true;
+        let look = video_look(&state);
+        assert_eq!(look.sepia, 100);
+        assert_eq!(look.crop_top, 200);
+        assert_eq!(look.posterize, posterize_level(state.video_posterize));
     }
 
     #[test]
