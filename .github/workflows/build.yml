@@ -12,6 +12,10 @@ jobs:
     env:
       CARGO_TERM_COLOR: always
       LIBVLC_PATH: ${{ github.workspace }}\vendor\libvlc
+      # The repo's .cargo/config.toml points build output at a host-specific directory
+      # (D:/vfm-build/vfm-2hy) to keep it off this machine's full drive. Runners use the
+      # checkout instead, so that path never has to exist here.
+      CARGO_TARGET_DIR: ${{ github.workspace }}\target
 
     steps:
       - uses: actions/checkout@v4

@@ -7,5 +7,14 @@
 SQLITE3_LIB_DIR = "D:/تجاربي/VLC MAINE 2 HY/vendor/sqlite/lib"
 SQLITE3_INCLUDE_DIR = "D:/تجاربي/VLC MAINE 2 HY/vendor/sqlite/include"
 
+# Build output lives on the roomy volume, in a directory named after THIS project.
+# It must be per-project: a shared target directory lets another checkout that also
+# builds a binary called VFM.exe overwrite this one (observed: a sibling project's
+# 83 MB VFM.exe replaced ours, which then rejected our own CLI flags).
+# CI keeps its own layout via CARGO_TARGET_DIR in .github/workflows/build.yml, so this
+# host-specific path never has to exist on a runner.
+[build]
+target-dir = "D:/vfm-build/vfm-2hy"
+
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "link-arg=D:/تجاربي/VLC MAINE 2 HY/tools/crt-math-shim/target/release/crt_math_shim.lib"]
