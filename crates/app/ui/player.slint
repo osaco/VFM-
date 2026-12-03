@@ -209,7 +209,7 @@ export component PlayerWindow inherits Window {
 
     property <[string]> context-items: [
         Strings.s_action_play, Strings.s_action_stop, Strings.s_action_previous_item,
-        Strings.s_action_next_item, Strings.s_action_record, Strings.s_menu_hide_ui,
+        Strings.s_action_next_item, Strings.s_action_snapshot, Strings.s_menu_hide_ui,
         Strings.s_settings_playback, Strings.s_action_video, Strings.s_action_audio,
         Strings.s_action_subtitles, Strings.s_action_more_settings, Strings.s_action_playlist,
         Strings.s_action_open_media, Strings.s_customize_title, Strings.s_menu_quit,
@@ -224,7 +224,7 @@ export component PlayerWindow inherits Window {
         @image-url("../../../assets/icons/menu/stop.svg"),
         @image-url("../../../assets/icons/menu/previous.svg"),
         @image-url("../../../assets/icons/menu/next.svg"),
-        @image-url("../../../assets/icons/menu/record.svg"),
+        @image-url("../../../assets/icons/menu/snapshot.svg"),
         @image-url("../../../assets/icons/menu/hide-ui.svg"),
         @image-url("../../../assets/icons/menu/playback.svg"),
         @image-url("../../../assets/icons/menu/video.svg"),
@@ -1418,17 +1418,23 @@ export component PlayerWindow inherits Window {
         }
 
         // ---------- shortcut OSD ----------
-        if root.osd-show: Rectangle {
+        if root.osd-show: osd-box := Rectangle {
             x: (parent.width - self.width) / 2;
             y: parent.height / 2 - Theme.space-7;
-            width: min(Theme.tooltip-width + Theme.space-6, parent.width - 2 * Theme.space-4);
+            // Longest name so far: "Snapshot saved: vfm-0001.jpg". A fixed tooltip width
+            // elided it to "vfm-…", which defeats the point of naming the file, so the box
+            // grows to fit its text and only falls back to eliding near the window edge.
+            width: min(
+                max(Theme.tooltip-width + Theme.space-6, osd-layout.preferred-width + Theme.space-6),
+                parent.width - 2 * Theme.space-4,
+            );
             height: Theme.control-height-lg;
             z: 25;
             border-radius: Theme.radius-lg;
             background: Theme.bg-overlay;
             border-width: Theme.border-width;
             border-color: Theme.border-default;
-            HorizontalLayout {
+            osd-layout := HorizontalLayout {
                 padding-left: Theme.space-3;
                 padding-right: Theme.space-3;
                 spacing: Theme.space-3;

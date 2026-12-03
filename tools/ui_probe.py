@@ -74,7 +74,7 @@ class INPUT(ctypes.Structure):
 
 
 INPUT_SIZE = ctypes.sizeof(INPUT)
-KEYEVENT_VIRTUAL = 0x0001
+KEYEVENT_KEYUP = 0x0002
 MOUSE_MOVE, MOUSE_DOWN, MOUSE_UP, MOUSE_ABSOLUTE = 0x0001, 0x0002, 0x0004, 0x8000
 
 VK = {
@@ -90,6 +90,16 @@ VK = {
     "right": 0x27,
     "down": 0x28,
 }
+
+
+def vk_for(name: str) -> int | None:
+    """Named key, or a single letter/digit mapped to its US-layout virtual key."""
+    key = name.lower()
+    if key in VK:
+        return VK[key]
+    if len(key) == 1 and ("a" <= key <= "z" or "0" <= key <= "9"):
+        return ord(key.upper()) if key.isalpha() else ord(key)
+    return None
 
 
 def rgb(hex_colour: str) -> tuple[int, int, int]:
@@ -145,14 +155,15 @@ def force_foreground(hwnd: int) -> None:
 
 
 def send_key(vk: int) -> None:
-    """Down+up for `vk`, both as a scan code and as a virtual key.
+    """Down+up for `vk`, exactly as a physical keyboard produces it.
 
-    Slint's Windows backend reads WM_KEYDOWN and derives `event.text` from the message,
-    so the plain scan-code form is what a real keyboard produces; the KEYEVENTF_VIRTUALKEY
-    variant is sent too because some backends prefer it.
+    Slint's Windows backend derives `event.text` from WM_KEYDOWN/WM_CHAR, which the OS
+    builds from the scan code. Adding a second event with KEYEVENTF_EXTENDEDKEY injects a
+    *different* character (measured: pressing R also opened the queue, because the extended
+    form decoded as Q), so only the plain scan-code form goes out.
     """
     scan = user32.MapVirtualKeyW(vk, 0)
-    for flags in (0, KEYEVENT_VIRTUAL):
+    for flags in (0, KEYEVENT_KEYUP):
         inp = INPUT(type=1)
         inp.u.ki = KEYBDINPUT(vk, scan, flags, 0, None)
         user32.SendInput(1, ctypes.byref(inp), INPUT_SIZE)
@@ -232,7 +243,7 @@ def main() -> int:
     ap.add_argument("--data-dir", default=None, help="profile dir (default: testdata/_probe)")
     ap.add_argument("--exe", default=EXE)
     ap.add_argument("--wait", type=float, default=6.0, help="seconds to wait for the window")
-    ap.add_argument("--send", action="append", default=[], help=f"key to send: {', '.join(sorted(VK))}")
+    ap.add_argument("--send", action="append", default=[], help="key to send: named, or a single letter/digit")
     ap.add_argument("--click", default=None, help="physical screen x,y to click before capturing")
     ap.add_argument(
         "--click-in-window",
@@ -275,10 +286,11 @@ def main() -> int:
         force_foreground(hwnd)
         time.sleep(0.6)
         for name in ns.send:
-            if name.lower() not in VK:
-                print(f"FAIL: unknown key {name!r}; known: {', '.join(sorted(VK))}")
+            vk = vk_for(name)
+            if vk is None:
+                print(f"FAIL: unknown key {name!r}; known: {', '.join(sorted(VK))} or a single letter")
                 return 1
-            send_key(VK[name.lower()])
+            send_key(vk)
             time.sleep(0.8)
         if ns.click:
             x, _, y = ns.click.partition(",")

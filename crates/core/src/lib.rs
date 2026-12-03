@@ -20,6 +20,7 @@ pub mod queue;
 pub mod seek_thumbs;
 pub mod settings;
 pub mod settings_schema;
+pub mod snapshot;
 pub mod state;
 pub mod store;
 pub mod subtitle_sync;
@@ -68,8 +69,8 @@ pub use progress::{should_resume, WatchProgress};
 pub use queue::{MediaItem, Queue, RepeatMode};
 pub use seek_thumbs::{bucket_position, encode_rgba_png, GrabCancellation, SeekThumbnailCache};
 pub use settings::{
-    Deinterlace, DoubleClickAction, Language, Settings, SettingsError, SettingsStore,
-    SkipLoopFilter, StartPage, Theme, WheelAction, WindowState,
+    next_snapshot_path, snapshot_temp_path, Deinterlace, DoubleClickAction, Language, Settings,
+    SettingsError, SettingsStore, SkipLoopFilter, StartPage, Theme, WheelAction, WindowState,
 };
 pub use settings_schema::{
     in_category as settings_in_category, search as search_settings, Category as SettingCategory,

@@ -1598,10 +1598,63 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     {
         let p = Arc::clone(&player);
-        let snapshot = data_dir.join("snapshot.png");
+        let store = settings.clone();
+        let data_dir = data_dir.clone();
+        let ui_weak = ui.as_weak();
         ui.on_record(move || {
-            if let Err(e) = p.snapshot(&snapshot) {
-                eprintln!("snapshot failed: {e}");
+            let s = store.get();
+            let dir = s.snapshot_dir(&data_dir);
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                eprintln!("could not create snapshot folder {}: {e}", dir.display());
+                osd_from_thread(&ui_weak, "osd.snapshot-failed", None);
+                return;
+            }
+            // Named from the settings the user actually sees in Settings ▸ Recording, and
+            // numbered past whatever is already in the folder, so a snapshot never overwrites
+            // the one before it.
+            let final_path =
+                vfm_core::next_snapshot_path(&dir, &s.snapshot_prefix, &s.snapshot_format);
+            let temp = vfm_core::snapshot_temp_path(&dir);
+            if let Err(e) = p.snapshot(&temp) {
+                eprintln!("snapshot request failed: {e}");
+                osd_from_thread(&ui_weak, "osd.snapshot-failed", None);
+                return;
+            }
+            // libVLC writes the file from its own video thread, so the request is not a
+            // completion. Waiting here would stall the UI; a worker waits instead and reports
+            // the name that ended up on disk (JPEG is transcoded there, too).
+            let ui_done = ui_weak.clone();
+            if let Err(e) = std::thread::Builder::new()
+                .name("vfm-snapshot".into())
+                .spawn(move || {
+                    let deadline = Instant::now() + Duration::from_millis(3_000);
+                    while !temp.exists() && Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    let outcome = if temp.exists() {
+                        vfm_core::snapshot::finish_snapshot(&temp, &final_path)
+                    } else {
+                        Err(vfm_core::snapshot::SnapshotError::Write(
+                            "libVLC produced no file".into(),
+                        ))
+                    };
+                    match outcome {
+                        Ok(path) => {
+                            let name = path
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_else(|| path.display().to_string());
+                            osd_from_thread(&ui_done, "osd.snapshot-saved", Some(&name));
+                        }
+                        Err(e) => {
+                            eprintln!("snapshot could not be saved: {e}");
+                            osd_from_thread(&ui_done, "osd.snapshot-failed", None);
+                        }
+                    }
+                })
+            {
+                eprintln!("could not start the snapshot worker: {e}");
+                osd_from_thread(&ui_weak, "osd.snapshot-failed", None);
             }
         });
     }
@@ -5323,6 +5376,25 @@ fn osd_named(ui: &slint::Weak<PlayerWindow>, key: &str, name: &str) {
         let prefix = i18n::translate(i18n::ui_language(), key);
         u.invoke_osd("".into(), format!("{prefix}: {name}").into());
     }
+}
+
+/// Show an OSD message from a worker thread by handing it to the Slint event loop.
+///
+/// `invoke_osd` touches Slint state, so it has to run on the UI thread; calling it directly
+/// from a spawned thread is undefined. `name` is appended after a colon when present.
+fn osd_from_thread(ui: &slint::Weak<PlayerWindow>, key: &str, name: Option<&str>) {
+    let weak = ui.clone();
+    let key = key.to_string();
+    let name = name.map(|n| n.to_string());
+    let _ = slint::invoke_from_event_loop(move || {
+        let Some(u) = weak.upgrade() else { return };
+        let prefix = i18n::translate(i18n::ui_language(), &key);
+        let text = match &name {
+            Some(n) => format!("{prefix}: {n}"),
+            None => prefix.to_string(),
+        };
+        u.invoke_osd("".into(), text.into());
+    });
 }
 
 /// Persist the sync memory after a G/H adjustment. A write failure is logged, not hidden.

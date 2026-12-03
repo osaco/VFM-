@@ -79,7 +79,7 @@ pub fn apply_app(ui: &AppWindow, language: Language) {
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
     strings.set_s_action_browse(i18n::translate(language, "action.browse").into());
-    strings.set_s_action_record(i18n::translate(language, "action.record").into());
+    strings.set_s_action_snapshot(i18n::translate(language, "action.snapshot").into());
     strings.set_s_action_previous_item(i18n::translate(language, "action.previous-item").into());
     strings.set_s_action_next_item(i18n::translate(language, "action.next-item").into());
     strings.set_s_action_more_settings(i18n::translate(language, "action.more-settings").into());
@@ -136,6 +136,8 @@ pub fn apply_app(ui: &AppWindow, language: Language) {
     strings.set_s_action_delete(i18n::translate(language, "action.delete").into());
     strings.set_s_action_movetoqueue(i18n::translate(language, "action.moveToQueue").into());
     strings.set_s_osd_not_media(i18n::translate(language, "osd.not-media").into());
+    strings.set_s_osd_snapshot_saved(i18n::translate(language, "osd.snapshot-saved").into());
+    strings.set_s_osd_snapshot_failed(i18n::translate(language, "osd.snapshot-failed").into());
     strings.set_s_drop_play(i18n::translate(language, "drop.play").into());
     strings.set_s_drop_queue(i18n::translate(language, "drop.queue").into());
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());
@@ -1028,7 +1030,7 @@ pub fn apply_gallery(ui: &GalleryWindow, language: Language) {
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
     strings.set_s_action_browse(i18n::translate(language, "action.browse").into());
-    strings.set_s_action_record(i18n::translate(language, "action.record").into());
+    strings.set_s_action_snapshot(i18n::translate(language, "action.snapshot").into());
     strings.set_s_action_previous_item(i18n::translate(language, "action.previous-item").into());
     strings.set_s_action_next_item(i18n::translate(language, "action.next-item").into());
     strings.set_s_action_more_settings(i18n::translate(language, "action.more-settings").into());
@@ -1085,6 +1087,8 @@ pub fn apply_gallery(ui: &GalleryWindow, language: Language) {
     strings.set_s_action_delete(i18n::translate(language, "action.delete").into());
     strings.set_s_action_movetoqueue(i18n::translate(language, "action.moveToQueue").into());
     strings.set_s_osd_not_media(i18n::translate(language, "osd.not-media").into());
+    strings.set_s_osd_snapshot_saved(i18n::translate(language, "osd.snapshot-saved").into());
+    strings.set_s_osd_snapshot_failed(i18n::translate(language, "osd.snapshot-failed").into());
     strings.set_s_drop_play(i18n::translate(language, "drop.play").into());
     strings.set_s_drop_queue(i18n::translate(language, "drop.queue").into());
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());
@@ -1977,7 +1981,7 @@ pub fn apply_player(ui: &PlayerWindow, language: Language) {
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
     strings.set_s_action_browse(i18n::translate(language, "action.browse").into());
-    strings.set_s_action_record(i18n::translate(language, "action.record").into());
+    strings.set_s_action_snapshot(i18n::translate(language, "action.snapshot").into());
     strings.set_s_action_previous_item(i18n::translate(language, "action.previous-item").into());
     strings.set_s_action_next_item(i18n::translate(language, "action.next-item").into());
     strings.set_s_action_more_settings(i18n::translate(language, "action.more-settings").into());
@@ -2034,6 +2038,8 @@ pub fn apply_player(ui: &PlayerWindow, language: Language) {
     strings.set_s_action_delete(i18n::translate(language, "action.delete").into());
     strings.set_s_action_movetoqueue(i18n::translate(language, "action.moveToQueue").into());
     strings.set_s_osd_not_media(i18n::translate(language, "osd.not-media").into());
+    strings.set_s_osd_snapshot_saved(i18n::translate(language, "osd.snapshot-saved").into());
+    strings.set_s_osd_snapshot_failed(i18n::translate(language, "osd.snapshot-failed").into());
     strings.set_s_drop_play(i18n::translate(language, "drop.play").into());
     strings.set_s_drop_queue(i18n::translate(language, "drop.queue").into());
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());
@@ -2926,7 +2932,7 @@ pub fn apply_pip(ui: &PipWindow, language: Language) {
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
     strings.set_s_action_browse(i18n::translate(language, "action.browse").into());
-    strings.set_s_action_record(i18n::translate(language, "action.record").into());
+    strings.set_s_action_snapshot(i18n::translate(language, "action.snapshot").into());
     strings.set_s_action_previous_item(i18n::translate(language, "action.previous-item").into());
     strings.set_s_action_next_item(i18n::translate(language, "action.next-item").into());
     strings.set_s_action_more_settings(i18n::translate(language, "action.more-settings").into());
@@ -2983,6 +2989,8 @@ pub fn apply_pip(ui: &PipWindow, language: Language) {
     strings.set_s_action_delete(i18n::translate(language, "action.delete").into());
     strings.set_s_action_movetoqueue(i18n::translate(language, "action.moveToQueue").into());
     strings.set_s_osd_not_media(i18n::translate(language, "osd.not-media").into());
+    strings.set_s_osd_snapshot_saved(i18n::translate(language, "osd.snapshot-saved").into());
+    strings.set_s_osd_snapshot_failed(i18n::translate(language, "osd.snapshot-failed").into());
     strings.set_s_drop_play(i18n::translate(language, "drop.play").into());
     strings.set_s_drop_queue(i18n::translate(language, "drop.queue").into());
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());
@@ -3875,7 +3883,7 @@ pub fn apply_library(ui: &LibraryWindow, language: Language) {
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
     strings.set_s_action_browse(i18n::translate(language, "action.browse").into());
-    strings.set_s_action_record(i18n::translate(language, "action.record").into());
+    strings.set_s_action_snapshot(i18n::translate(language, "action.snapshot").into());
     strings.set_s_action_previous_item(i18n::translate(language, "action.previous-item").into());
     strings.set_s_action_next_item(i18n::translate(language, "action.next-item").into());
     strings.set_s_action_more_settings(i18n::translate(language, "action.more-settings").into());
@@ -3932,6 +3940,8 @@ pub fn apply_library(ui: &LibraryWindow, language: Language) {
     strings.set_s_action_delete(i18n::translate(language, "action.delete").into());
     strings.set_s_action_movetoqueue(i18n::translate(language, "action.moveToQueue").into());
     strings.set_s_osd_not_media(i18n::translate(language, "osd.not-media").into());
+    strings.set_s_osd_snapshot_saved(i18n::translate(language, "osd.snapshot-saved").into());
+    strings.set_s_osd_snapshot_failed(i18n::translate(language, "osd.snapshot-failed").into());
     strings.set_s_drop_play(i18n::translate(language, "drop.play").into());
     strings.set_s_drop_queue(i18n::translate(language, "drop.queue").into());
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());
@@ -4824,7 +4834,7 @@ pub fn apply_settings(ui: &SettingsWindow, language: Language) {
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
     strings.set_s_action_browse(i18n::translate(language, "action.browse").into());
-    strings.set_s_action_record(i18n::translate(language, "action.record").into());
+    strings.set_s_action_snapshot(i18n::translate(language, "action.snapshot").into());
     strings.set_s_action_previous_item(i18n::translate(language, "action.previous-item").into());
     strings.set_s_action_next_item(i18n::translate(language, "action.next-item").into());
     strings.set_s_action_more_settings(i18n::translate(language, "action.more-settings").into());
@@ -4881,6 +4891,8 @@ pub fn apply_settings(ui: &SettingsWindow, language: Language) {
     strings.set_s_action_delete(i18n::translate(language, "action.delete").into());
     strings.set_s_action_movetoqueue(i18n::translate(language, "action.moveToQueue").into());
     strings.set_s_osd_not_media(i18n::translate(language, "osd.not-media").into());
+    strings.set_s_osd_snapshot_saved(i18n::translate(language, "osd.snapshot-saved").into());
+    strings.set_s_osd_snapshot_failed(i18n::translate(language, "osd.snapshot-failed").into());
     strings.set_s_drop_play(i18n::translate(language, "drop.play").into());
     strings.set_s_drop_queue(i18n::translate(language, "drop.queue").into());
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());
@@ -5773,7 +5785,7 @@ pub fn apply_onboarding(ui: &OnboardingWindow, language: Language) {
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
     strings.set_s_action_browse(i18n::translate(language, "action.browse").into());
-    strings.set_s_action_record(i18n::translate(language, "action.record").into());
+    strings.set_s_action_snapshot(i18n::translate(language, "action.snapshot").into());
     strings.set_s_action_previous_item(i18n::translate(language, "action.previous-item").into());
     strings.set_s_action_next_item(i18n::translate(language, "action.next-item").into());
     strings.set_s_action_more_settings(i18n::translate(language, "action.more-settings").into());
@@ -5830,6 +5842,8 @@ pub fn apply_onboarding(ui: &OnboardingWindow, language: Language) {
     strings.set_s_action_delete(i18n::translate(language, "action.delete").into());
     strings.set_s_action_movetoqueue(i18n::translate(language, "action.moveToQueue").into());
     strings.set_s_osd_not_media(i18n::translate(language, "osd.not-media").into());
+    strings.set_s_osd_snapshot_saved(i18n::translate(language, "osd.snapshot-saved").into());
+    strings.set_s_osd_snapshot_failed(i18n::translate(language, "osd.snapshot-failed").into());
     strings.set_s_drop_play(i18n::translate(language, "drop.play").into());
     strings.set_s_drop_queue(i18n::translate(language, "drop.queue").into());
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());
@@ -6722,7 +6736,7 @@ pub fn apply_open(ui: &OpenMediaWindow, language: Language) {
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
     strings.set_s_action_browse(i18n::translate(language, "action.browse").into());
-    strings.set_s_action_record(i18n::translate(language, "action.record").into());
+    strings.set_s_action_snapshot(i18n::translate(language, "action.snapshot").into());
     strings.set_s_action_previous_item(i18n::translate(language, "action.previous-item").into());
     strings.set_s_action_next_item(i18n::translate(language, "action.next-item").into());
     strings.set_s_action_more_settings(i18n::translate(language, "action.more-settings").into());
@@ -6779,6 +6793,8 @@ pub fn apply_open(ui: &OpenMediaWindow, language: Language) {
     strings.set_s_action_delete(i18n::translate(language, "action.delete").into());
     strings.set_s_action_movetoqueue(i18n::translate(language, "action.moveToQueue").into());
     strings.set_s_osd_not_media(i18n::translate(language, "osd.not-media").into());
+    strings.set_s_osd_snapshot_saved(i18n::translate(language, "osd.snapshot-saved").into());
+    strings.set_s_osd_snapshot_failed(i18n::translate(language, "osd.snapshot-failed").into());
     strings.set_s_drop_play(i18n::translate(language, "drop.play").into());
     strings.set_s_drop_queue(i18n::translate(language, "drop.queue").into());
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());
@@ -7671,7 +7687,7 @@ pub fn apply_customize(ui: &CustomizeWindow, language: Language) {
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
     strings.set_s_action_browse(i18n::translate(language, "action.browse").into());
-    strings.set_s_action_record(i18n::translate(language, "action.record").into());
+    strings.set_s_action_snapshot(i18n::translate(language, "action.snapshot").into());
     strings.set_s_action_previous_item(i18n::translate(language, "action.previous-item").into());
     strings.set_s_action_next_item(i18n::translate(language, "action.next-item").into());
     strings.set_s_action_more_settings(i18n::translate(language, "action.more-settings").into());
@@ -7728,6 +7744,8 @@ pub fn apply_customize(ui: &CustomizeWindow, language: Language) {
     strings.set_s_action_delete(i18n::translate(language, "action.delete").into());
     strings.set_s_action_movetoqueue(i18n::translate(language, "action.moveToQueue").into());
     strings.set_s_osd_not_media(i18n::translate(language, "osd.not-media").into());
+    strings.set_s_osd_snapshot_saved(i18n::translate(language, "osd.snapshot-saved").into());
+    strings.set_s_osd_snapshot_failed(i18n::translate(language, "osd.snapshot-failed").into());
     strings.set_s_drop_play(i18n::translate(language, "drop.play").into());
     strings.set_s_drop_queue(i18n::translate(language, "drop.queue").into());
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());

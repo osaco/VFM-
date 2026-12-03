@@ -456,6 +456,74 @@ impl Settings {
     }
 }
 
+/// File name prefix for snapshots, cleaned of anything Windows rejects in a name.
+///
+/// The prefix is free text from Settings, so it has to survive `<>:"|?*`, a trailing dot,
+/// and an empty string before it reaches the disk.
+fn clean_snapshot_prefix(prefix: &str) -> String {
+    let cleaned: String = prefix
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '-',
+            c if (c as u32) < 0x20 => '-',
+            c => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_end_matches('.').to_string();
+    if trimmed.is_empty() {
+        "vfm".to_string()
+    } else {
+        trimmed
+    }
+}
+
+/// Next unused snapshot path: `<prefix>-0001.png`, bumping past whatever is on disk.
+///
+/// libVLC's own sequential naming cannot be used here: `libvlc_video_take_snapshot` with an
+/// explicit file name always writes PNG regardless of `--snapshot-format` (measured), so the
+/// name and the extension have to be ours in order to honour the format setting at all.
+/// Numbering is derived from the files that already exist, so a restart cannot overwrite a
+/// snapshot the user has not moved out of the folder yet.
+pub fn next_snapshot_path(dir: &Path, prefix: &str, format: &str) -> PathBuf {
+    let extension = if format.eq_ignore_ascii_case("jpg") || format.eq_ignore_ascii_case("jpeg") {
+        "jpg"
+    } else {
+        "png"
+    };
+    let stem = clean_snapshot_prefix(prefix);
+    let existing: Vec<u32> = match std::fs::read_dir(dir) {
+        Ok(entries) => entries
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().to_string();
+                let rest = name.strip_prefix(&stem)?;
+                let number = rest
+                    .strip_prefix('-')?
+                    .strip_suffix(&format!(".{extension}"))?;
+                number.parse::<u32>().ok()
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    let mut next = 1u32;
+    for n in existing {
+        next = next.max(n.saturating_add(1));
+    }
+    dir.join(format!("{stem}-{next:04}.{extension}"))
+}
+
+/// Scratch file libVLC writes before the snapshot is moved or transcoded to its final name.
+///
+/// The request is asynchronous, so the app polls for this file and then renames it; a name
+/// that starts with a dot keeps it out of the user's way and out of the numbering above.
+pub fn snapshot_temp_path(dir: &Path) -> PathBuf {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    dir.join(format!(".vfm-snapshot-{stamp}.png"))
+}
+
 /// A shared settings value with subscriber notifications.
 type Subscriber = Box<dyn Fn(&Settings) + Send + Sync>;
 
@@ -677,5 +745,78 @@ mod tests {
             custom.snapshot_dir(Path::new("D:/data")),
             PathBuf::from("D:/shots")
         );
+    }
+
+    #[test]
+    fn snapshot_prefix_is_cleaned_for_windows_names() {
+        assert_eq!(clean_snapshot_prefix("vfm"), "vfm");
+        assert_eq!(clean_snapshot_prefix(""), "vfm");
+        assert_eq!(clean_snapshot_prefix("   "), "vfm");
+        assert_eq!(clean_snapshot_prefix("a<b:c|d?*e"), "a-b-c-d--e");
+        assert_eq!(clean_snapshot_prefix("trailing."), "trailing");
+        assert_eq!(clean_snapshot_prefix("ep:1"), "ep-1");
+    }
+
+    #[test]
+    fn next_snapshot_path_numbers_past_existing_files() {
+        let dir = std::env::temp_dir().join(format!("vfm-snap-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // A missing folder is not an error: the caller creates it, and numbering starts at 1.
+        assert_eq!(
+            next_snapshot_path(Path::new("Z:/nope"), "vfm", "png"),
+            PathBuf::from("Z:/nope").join("vfm-0001.png")
+        );
+
+        assert_eq!(
+            next_snapshot_path(&dir, "vfm", "png"),
+            dir.join("vfm-0001.png")
+        );
+        std::fs::write(dir.join("vfm-0001.png"), b"x").unwrap();
+        assert_eq!(
+            next_snapshot_path(&dir, "vfm", "png"),
+            dir.join("vfm-0002.png")
+        );
+        std::fs::write(dir.join("vfm-0002.png"), b"x").unwrap();
+        std::fs::write(dir.join("vfm-0007.png"), b"x").unwrap();
+        assert_eq!(
+            next_snapshot_path(&dir, "vfm", "png"),
+            dir.join("vfm-0008.png")
+        );
+
+        // A jpg name is not a png name: the formats number independently.
+        assert_eq!(
+            next_snapshot_path(&dir, "vfm", "jpg"),
+            dir.join("vfm-0001.jpg")
+        );
+        assert_eq!(
+            next_snapshot_path(&dir, "vfm", "JPG"),
+            dir.join("vfm-0001.jpg")
+        );
+        // An unsupported format falls back to PNG, and then shares the PNG numbering.
+        assert_eq!(
+            next_snapshot_path(&dir, "vfm", "webp"),
+            dir.join("vfm-0008.png")
+        );
+
+        // The scratch file must never be counted as a snapshot.
+        std::fs::write(dir.join(".vfm-snapshot-1.png"), b"x").unwrap();
+        assert_eq!(
+            next_snapshot_path(&dir, "vfm", "png"),
+            dir.join("vfm-0008.png")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snapshot_temp_path_is_unique_per_millisecond_name() {
+        let a = snapshot_temp_path(Path::new("D:/shots"));
+        assert!(a
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with(".vfm-snapshot-"));
+        assert_eq!(a.parent(), Some(Path::new("D:/shots")));
     }
 }

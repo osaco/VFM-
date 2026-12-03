@@ -31,3 +31,16 @@
 ## Local environment note
 This host has no Windows SDK `Lib/`; `tools/crt-math-shim` + `.cargo/config.toml` supply the
 missing math symbols for rust-lld. CI with a full SDK does not need it.
+
+SQLite is linked as the official DLL (`SQLITE3_LIB_DIR` in `.cargo/config.toml`), so every
+binary that touches `rusqlite` needs `sqlite3.dll` beside it or on `PATH`. `cargo test` runs
+`target/debug/deps/*.exe` from the workspace root, where that DLL is not present, and fails with
+`STATUS_DLL_NOT_FOUND` — which looks like a test failure but is not. After any `rm -rf target/debug`
+(or a fresh clone), restore it:
+
+```sh
+cp vendor/sqlite/lib/sqlite3.dll target/debug/deps/
+```
+
+For UI probes, use the release binary: `target/debug/VFM.exe` fails to load on this host, and
+`target/release/` already carries its own copy of `sqlite3.dll`.
