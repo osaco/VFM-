@@ -232,16 +232,22 @@ impl LibraryStore {
         rows.map(|r| r.map(PathBuf::from)).collect()
     }
 
+    /// Replace the saved queue in one transaction.
+    ///
+    /// The delete and every insert commit together or not at all: a failure halfway
+    /// (duplicate path, full disk) must not leave the user with an empty queue, which is
+    /// what a separate `DELETE` statement used to do. `unchecked_transaction` is used
+    /// because the store hands out `&self` (SQLite serialises internally).
     pub fn save_queue(&self, paths: &[PathBuf]) -> Result<(), rusqlite::Error> {
-        self.conn
-            .execute_batch("BEGIN IMMEDIATE; DELETE FROM queue; COMMIT;")?;
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM queue", [])?;
         for (i, p) in paths.iter().enumerate() {
-            self.conn.execute(
+            tx.execute(
                 "INSERT INTO queue(position,path) VALUES(?1,?2)",
                 params![i as i64, p.to_string_lossy().as_ref()],
             )?;
         }
-        Ok(())
+        tx.commit()
     }
 
     pub fn load_queue(&self) -> Result<Vec<PathBuf>, rusqlite::Error> {
@@ -569,6 +575,19 @@ mod tests {
         db.add_bookmark(Path::new("a.mkv"), 12_000, "intro")
             .unwrap();
         assert_eq!(db.bookmarks(Path::new("a.mkv")).unwrap()[0].0, 12_000);
+    }
+
+    #[test]
+    fn a_failed_queue_save_keeps_the_previous_queue() {
+        let db = LibraryStore::in_memory().unwrap();
+        let old = vec![PathBuf::from("a.mkv"), PathBuf::from("b.mkv")];
+        db.save_queue(&old).unwrap();
+
+        // `queue.path` is UNIQUE, so the second insert fails mid-write. The delete must
+        // roll back with it instead of leaving the queue empty.
+        let result = db.save_queue(&[PathBuf::from("c.mkv"), PathBuf::from("c.mkv")]);
+        assert!(result.is_err(), "duplicate path must be rejected");
+        assert_eq!(db.load_queue().unwrap(), old);
     }
 
     #[test]
