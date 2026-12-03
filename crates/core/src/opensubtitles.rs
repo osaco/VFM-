@@ -21,6 +21,14 @@ pub const DEFAULT_USER_AGENT: &str = "Vedio for me v0.1";
 /// OpenSubtitles hashes the first and last 64 KiB of the file.
 const HASH_CHUNK: u64 = 64 * 1024;
 
+/// Hard cap on any response body we buffer.
+///
+/// `ureq` 3.5 already defaults `read_to_string`/`read_to_vec` to 10 MiB, but relying on a
+/// dependency default is fragile: a future upgrade could raise or drop it. Subtitle JSON and
+/// subtitle files are tiny, so 5 MiB is generous while still bounding the memory a hostile or
+/// broken server can make us allocate.
+const MAX_RESPONSE_BYTES: u64 = 5 * 1024 * 1024;
+
 #[derive(Debug, Error)]
 pub enum SubtitleApiError {
     #[error("no API key configured")]
@@ -313,6 +321,8 @@ impl OpenSubtitlesClient {
         match request.call() {
             Ok(mut response) => response
                 .body_mut()
+                .with_config()
+                .limit(MAX_RESPONSE_BYTES)
                 .read_to_string()
                 .map_err(|error| SubtitleApiError::Network(error.to_string())),
             Err(error) => Err(map_transport_error(error)),
@@ -333,6 +343,8 @@ impl OpenSubtitlesClient {
         match request.send_json(body) {
             Ok(mut response) => response
                 .body_mut()
+                .with_config()
+                .limit(MAX_RESPONSE_BYTES)
                 .read_to_string()
                 .map_err(|error| SubtitleApiError::Network(error.to_string())),
             Err(error) => Err(map_transport_error(error)),
@@ -391,6 +403,8 @@ impl OpenSubtitlesClient {
             .map_err(map_transport_error)?;
         response
             .body_mut()
+            .with_config()
+            .limit(MAX_RESPONSE_BYTES)
             .read_to_vec()
             .map_err(|error| SubtitleApiError::Network(error.to_string()))
     }
