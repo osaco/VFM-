@@ -44,7 +44,7 @@ pub fn push_rows(ui: &PlayerWindow, hits: &[SubtitleHit]) {
 
 fn set_status(ui: &Weak<PlayerWindow>, text: String) {
     let ui = ui.clone();
-    let _ = slint::invoke_from_event_loop(move || {
+    crate::on_ui_thread(move || {
         if let Some(u) = ui.upgrade() {
             u.set_subs_status(text.into());
             u.set_subs_busy(false);
@@ -85,7 +85,7 @@ pub fn search(
             };
             *hits_store.lock().unwrap() = hits.clone();
             let ui_push = ui.clone();
-            let _ = slint::invoke_from_event_loop(move || {
+            crate::on_ui_thread(move || {
                 if let Some(u) = ui_push.upgrade() {
                     push_rows(&u, &hits);
                 }

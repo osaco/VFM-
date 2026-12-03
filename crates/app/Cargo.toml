@@ -13,6 +13,7 @@ path = "src/main.rs"
 slint.workspace = true
 clap.workspace = true
 bytemuck.workspace = true
+log.workspace = true
 vlc-wrapper.workspace = true
 vfm-core.workspace = true
 vfm-platform = { path = "../platform" }

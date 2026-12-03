@@ -9,6 +9,7 @@ rust-version = "1.92"
 
 [workspace.dependencies]
 libloading = "0.9"
+log = "0.4"
 thiserror = "2"
 slint = { version = "1.19", features = ["unstable-fontique-012"] }
 slint-build = "1.19"

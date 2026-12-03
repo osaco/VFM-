@@ -32,6 +32,7 @@ mod hotkeys_ui;
 mod i18n;
 mod layout_ui;
 mod library_ui;
+mod logging;
 mod open_dialog;
 mod presets_ui;
 mod settings_ui;
@@ -158,6 +159,16 @@ const EQ_BAND_NAMES: [&str; 10] = [
 
 fn s(value: impl ToString) -> SharedString {
     SharedString::from(value.to_string())
+}
+
+/// Queue `f` on the Slint event loop, reporting a failure instead of swallowing it.
+///
+/// `invoke_from_event_loop` fails once the loop has shut down (window closed while a
+/// worker was still running). Ignoring that used to hide every later UI update silently.
+pub(crate) fn on_ui_thread(f: impl FnOnce() + Send + 'static) {
+    if slint::invoke_from_event_loop(f).is_err() {
+        log::warn!("UI update dropped: the Slint event loop is no longer running");
+    }
 }
 
 /// A text-track fourcc rendered as text (`"srt "` → `"SRT"`); empty when it is not ASCII.
@@ -361,7 +372,7 @@ impl LibNav {
             return false;
         };
         if let Err(e) = library_ui::apply_section(&w, &self.db, &self.controller, section, false) {
-            eprintln!("library history navigation failed: {e}");
+            log::error!("library history navigation failed: {e}");
             return false;
         }
         true
@@ -442,7 +453,7 @@ impl SeekGrabber {
                 }
                 let Some(path) = captured else { return };
                 let current = this.current.lock().unwrap().clone();
-                let _ = slint::invoke_from_event_loop(move || {
+                on_ui_thread(move || {
                     if current.as_path() != media.as_path() {
                         return;
                     }
@@ -540,6 +551,7 @@ impl SeekGrabber {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    logging::init();
     // Choose the renderer before any Slint type is touched. On machines without a working GL
     // driver the GPU backends pay a context-creation timeout for *every* window, which put the
     // first window 20-27 s out; the software renderer opens in under 2 s. An explicit
@@ -557,7 +569,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Install the UIPI message filter before any window exists: an elevated VFM must still
     // accept drags from a normal-integrity Explorer. A failure is logged, never swallowed.
     if !vfm_platform::allow_low_integrity_drop_messages() {
-        println!("VFM: could not allow low-integrity drag messages; drops from Explorer may be blocked while elevated");
+        log::info!("VFM: could not allow low-integrity drag messages; drops from Explorer may be blocked while elevated");
     }
 
     if args.gallery {
@@ -574,13 +586,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ];
         if args.associate {
             assoc.register(&exts)?;
-            println!(
+            log::info!(
                 "VFM file associations registered for {} extensions.",
                 exts.len()
             );
         } else {
             assoc.unregister(&exts)?;
-            println!("VFM file associations removed.");
+            log::info!("VFM file associations removed.");
         }
         return Ok(());
     }
@@ -598,7 +610,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match windows::SingleInstance::acquire() {
             Ok(g) => Some(g),
             Err(e) => {
-                eprintln!("VFM is already running ({e}). Use --no-single-instance to override.");
+                log::error!("VFM is already running ({e}). Use --no-single-instance to override.");
                 return Err(e.into());
             }
         }
@@ -606,7 +618,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if args.engine_test.is_some() {
         if let Some(guard) = &_instance_guard {
-            println!("single-instance lock: {}", guard.lock_path().display());
+            log::info!("single-instance lock: {}", guard.lock_path().display());
         }
     }
 
@@ -617,7 +629,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .join("VFM")
     });
     if let Err(e) = std::fs::create_dir_all(&data_dir) {
-        eprintln!(
+        log::error!(
             "VFM cannot create its data folder:\n  {}\n  {e}\n\n\
              Pick a writable location with --data-dir.",
             data_dir.display()
@@ -625,16 +637,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(e.into());
     }
     crash::set_dir(data_dir.clone());
+    logging::attach_file(&data_dir);
+    if let Some(path) = logging::log_path() {
+        log::debug!("logging to {}", path.display());
+    }
     let settings_path = data_dir.join("settings.toml");
     let settings = SettingsStore::with_file(settings_path.clone())?;
     if crash::diagnostics_enabled(settings.get().diagnostics) {
-        eprintln!(
+        log::error!(
             "VFM diagnostics on — crash log: {}",
             data_dir.join("crash.log").display()
         );
     }
     if let Err(e) = settings.flush() {
-        eprintln!(
+        log::error!(
             "VFM cannot write its settings file:\n  {}\n  {e}\n\n\
              The folder is read-only, on a protected drive, or owned by another user.\n\
              Pick a writable location with --data-dir.",
@@ -657,11 +673,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let instance = Arc::new(match Instance::new() {
         Ok(i) => i,
         Err(e) => {
-            eprintln!("VFM cannot start playback:\n  {e}\n\nSet LIBVLC_PATH to a VideoLAN win64 3.0.x directory containing libvlc.dll, libvlccore.dll and plugins/.");
+            log::error!("VFM cannot start playback:\n  {e}\n\nSet LIBVLC_PATH to a VideoLAN win64 3.0.x directory containing libvlc.dll, libvlccore.dll and plugins/.");
             return Err(Box::new(e));
         }
     });
-    println!("VFM plugin path: {}", instance.runtime_dir());
+    log::info!("VFM plugin path: {}", instance.runtime_dir());
 
     // Library-first startup has no initial file: create an empty player and attach the
     // video callback pipeline so the first item opened from the library renders correctly.
@@ -732,7 +748,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let smtc = Arc::new(match smtc::Smtc::attach(media_key_tx) {
         Ok(s) => Some(s),
         Err(e) => {
-            eprintln!("SMTC unavailable: {e}");
+            log::error!("SMTC unavailable: {e}");
             None
         }
     });
@@ -787,10 +803,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for sub in &args.subtitles {
             match sc.load(Path::new(sub)) {
                 Ok(n) => {
-                    println!("VFM loaded {n} subtitle cue(s) from {sub}");
+                    log::info!("VFM loaded {n} subtitle cue(s) from {sub}");
                     loaded_any = true;
                 }
-                Err(e) => eprintln!("subtitle load failed: {e}"),
+                Err(e) => log::error!("subtitle load failed: {e}"),
             }
         }
         if !loaded_any {
@@ -805,14 +821,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 {
                     match sc.load_with_encoding(&found, &encoding) {
                         Ok(n) => {
-                            println!("VFM auto-loaded {n} cue(s) from {}", found.display());
+                            log::info!("VFM auto-loaded {n} cue(s) from {}", found.display());
                             let name = found
                                 .file_name()
                                 .map(|s| s.to_string_lossy().into_owned())
                                 .unwrap_or_else(|| found.display().to_string());
                             osd_named(&ui.as_weak(), "subtitle.loaded", &name);
                         }
-                        Err(e) => eprintln!("auto subtitle load failed: {e}"),
+                        Err(e) => log::error!("auto subtitle load failed: {e}"),
                     }
                 } else {
                     osd_message(&ui.as_weak(), "subtitle.none");
@@ -855,7 +871,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let ids: Vec<String> = list.iter().map(|d| d.id.clone()).collect();
                 let names: Vec<slint::SharedString> =
                     list.iter().map(|d| d.name.clone().into()).collect();
-                let _ = slint::invoke_from_event_loop(move || {
+                on_ui_thread(move || {
                     *devices.lock().unwrap() = ids;
                     if let Some(u) = ui_w.upgrade() {
                         let mut options = vec![slint::SharedString::from(i18n::translate(
@@ -902,7 +918,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(ref path) = initial {
         match presets_ui::apply_for_media(&db, &ui, &player, &subtitles, path) {
-            Some(name) => println!("VFM auto-applied preset '{name}' to {}", path.display()),
+            Some(name) => log::info!("VFM auto-applied preset '{name}' to {}", path.display()),
             None => {
                 let mut state = ui.get_sidebar_state();
                 state.preset_scope_label = presets_ui::scope_label(
@@ -942,7 +958,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ) {
         let mut c = controller.lock().unwrap();
         if let Err(e) = c.reload(db) {
-            eprintln!("library reload failed: {e}");
+            log::error!("library reload failed: {e}");
         }
         library_ui::push_rows(win, &c);
     }
@@ -957,7 +973,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         record: bool,
     ) {
         if let Err(e) = library_ui::apply_section(win, db, controller, section, record) {
-            eprintln!("library navigation failed: {e}");
+            log::error!("library navigation failed: {e}");
         }
     }
 
@@ -1064,7 +1080,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = q.play(0);
             }
             if let Err(e) = swap_media(&instance, &player, &first) {
-                eprintln!("could not open {}: {e}", first.display());
+                log::error!("could not open {}: {e}", first.display());
                 return;
             }
             *current.lock().unwrap() = first.clone();
@@ -1111,18 +1127,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Ok(Some(dir)) => dir,
                 Ok(None) => return,
                 Err(e) => {
-                    eprintln!("folder picker failed: {e}");
+                    log::error!("folder picker failed: {e}");
                     return;
                 }
             };
             let count = {
                 let mut c = controller.lock().unwrap();
                 c.scan_folder(&db, &dir, false).unwrap_or_else(|e| {
-                    eprintln!("folder scan failed: {e}");
+                    log::error!("folder scan failed: {e}");
                     0
                 })
             };
-            println!("VFM added {count} file(s) from {}", dir.display());
+            log::info!("VFM added {count} file(s) from {}", dir.display());
             refresh_lib(&w, &db, &controller);
         });
     }
@@ -1132,7 +1148,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         lib.on_add_file(move || {
             match vfm_platform::pick_files("Open media", "Media files", &extensions) {
                 Ok(picked) => play(picked),
-                Err(e) => eprintln!("file picker failed: {e}"),
+                Err(e) => log::error!("file picker failed: {e}"),
             }
         });
     }
@@ -1165,8 +1181,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 {
                     let mut c = controller.lock().unwrap();
                     match c.scan_folder(&db, &path, false) {
-                        Ok(n) => println!("VFM scanned {} file(s) from {}", n, path.display()),
-                        Err(e) => eprintln!("folder scan failed: {e}"),
+                        Ok(n) => log::info!("VFM scanned {} file(s) from {}", n, path.display()),
+                        Err(e) => log::error!("folder scan failed: {e}"),
                     }
                 }
                 w.set_show_network_form(false);
@@ -1178,7 +1194,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .map(|d| d.as_secs() as i64)
                         .unwrap_or(0);
                     if let Err(err) = db.upsert_entry(&e) {
-                        eprintln!("add file failed: {err}");
+                        log::error!("add file failed: {err}");
                     }
                 }
                 w.set_show_network_form(false);
@@ -1186,14 +1202,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else if mode == 3 {
                 for stream in library_ui::stream_entries_from_text(text) {
                     if let Err(e) = db.add_stream(&stream) {
-                        eprintln!("add stream failed: {e}");
+                        log::error!("add stream failed: {e}");
                     }
                 }
                 w.set_show_network_form(false);
                 controller.lock().unwrap().section = library_ui::Section::Network;
                 refresh_lib(&w, &db, &controller);
             } else {
-                eprintln!("VFM: path not found or unsupported: {text}");
+                log::error!("VFM: path not found or unsupported: {text}");
             }
         });
     }
@@ -1205,7 +1221,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         lib.on_pin_row(move |index| {
             let Some(w) = lib_w.upgrade() else { return };
             if let Err(e) = controller.lock().unwrap().toggle_pin(&db, index as usize) {
-                eprintln!("pin failed: {e}");
+                log::error!("pin failed: {e}");
             }
             refresh_lib(&w, &db, &controller);
         });
@@ -1236,18 +1252,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let media = match instance_arc.media_from_path(Path::new(&url)) {
                     Ok(m) => m,
                     Err(e) => {
-                        eprintln!("open stream failed: {e}");
+                        log::error!("open stream failed: {e}");
                         return;
                     }
                 };
                 p.set_media(&media);
                 if let Err(e) = p.play() {
-                    eprintln!("open stream play failed: {e}");
+                    log::error!("open stream play failed: {e}");
                     return;
                 }
             } else {
                 if let Err(e) = swap_media(&instance_arc, &p, &entry.path) {
-                    eprintln!("open media failed: {e}");
+                    log::error!("open media failed: {e}");
                     return;
                 }
             }
@@ -1612,7 +1628,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let s = store.get();
             let dir = s.snapshot_dir(&data_dir);
             if let Err(e) = std::fs::create_dir_all(&dir) {
-                eprintln!("could not create snapshot folder {}: {e}", dir.display());
+                log::error!("could not create snapshot folder {}: {e}", dir.display());
                 osd_from_thread(&ui_weak, "osd.snapshot-failed", None);
                 return;
             }
@@ -1623,7 +1639,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 vfm_core::next_snapshot_path(&dir, &s.snapshot_prefix, &s.snapshot_format);
             let temp = vfm_core::snapshot_temp_path(&dir);
             if let Err(e) = p.snapshot(&temp) {
-                eprintln!("snapshot request failed: {e}");
+                log::error!("snapshot request failed: {e}");
                 osd_from_thread(&ui_weak, "osd.snapshot-failed", None);
                 return;
             }
@@ -1654,13 +1670,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             osd_from_thread(&ui_done, "osd.snapshot-saved", Some(&name));
                         }
                         Err(e) => {
-                            eprintln!("snapshot could not be saved: {e}");
+                            log::error!("snapshot could not be saved: {e}");
                             osd_from_thread(&ui_done, "osd.snapshot-failed", None);
                         }
                     }
                 })
             {
-                eprintln!("could not start the snapshot worker: {e}");
+                log::error!("could not start the snapshot worker: {e}");
                 osd_from_thread(&ui_weak, "osd.snapshot-failed", None);
             }
         });
@@ -1698,7 +1714,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     pp.set_playing(u.get_playing());
                 }
                 if let Err(e) = pp.window().show() {
-                    eprintln!("PiP show failed: {e}");
+                    log::error!("PiP show failed: {e}");
                     pip_open.store(false, Ordering::Release);
                 }
             } else {
@@ -1805,7 +1821,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let Some(path) = path else { return };
                 if let Err(e) = swap_media(&instance_arc, &p, &path) {
-                    eprintln!("queue play failed: {e}");
+                    log::error!("queue play failed: {e}");
                     return;
                 }
                 *current.lock().unwrap() = path.clone();
@@ -2106,7 +2122,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             presets_ui::snapshot_payload(&state),
                         );
                         if let Err(e) = vfm_core::save_preset(&db, &preset) {
-                            eprintln!("save preset failed: {e}");
+                            log::error!("save preset failed: {e}");
                             return;
                         }
                         presets = vfm_core::load_presets(&db).unwrap_or_default();
@@ -2137,7 +2153,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let new = state.preset_name.to_string();
                             if !new.is_empty() && new != old.name {
                                 if let Err(e) = vfm_core::rename_preset(&db, &old.name, &new) {
-                                    eprintln!("rename preset failed: {e}");
+                                    log::error!("rename preset failed: {e}");
                                     return;
                                 }
                                 presets = vfm_core::load_presets(&db).unwrap_or_default();
@@ -2148,7 +2164,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "delete" => {
                         if let Some(old) = presets.get(index.max(0) as usize) {
                             if let Err(e) = vfm_core::remove_preset(&db, &old.name) {
-                                eprintln!("delete preset failed: {e}");
+                                log::error!("delete preset failed: {e}");
                                 return;
                             }
                             presets = vfm_core::load_presets(&db).unwrap_or_default();
@@ -2216,7 +2232,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 return;
                             };
                             if let Err(e) = vfm_core::remove_bookmark(&db, item.id) {
-                                eprintln!("remove bookmark failed: {e}");
+                                log::error!("remove bookmark failed: {e}");
                                 return;
                             }
                             let left = vfm_core::list_bookmarks(&db, &media).unwrap_or_default();
@@ -2490,7 +2506,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 u.set_subtitle_text("".into());
                                 u.set_subtitle_empty(false);
                             }
-                            println!("VFM loaded {n} cue(s) from {}", f.display());
+                            log::info!("VFM loaded {n} cue(s) from {}", f.display());
                             drop(sc);
                             let name = f
                                 .file_name()
@@ -2500,7 +2516,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                         Err(e) => {
                             drop(sc);
-                            eprintln!("subtitle load failed: {e}");
+                            log::error!("subtitle load failed: {e}");
                             osd_message(&ui_w, "drop.open-failed");
                         }
                     }
@@ -2621,7 +2637,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = q.play(0);
                     }
                     if let Err(e) = swap_media(&instance, &p, &first) {
-                        eprintln!("drop playback failed: {e}");
+                        log::error!("drop playback failed: {e}");
                         osd_named(&ui_w, "drop.open-failed", &first.display().to_string());
                         return;
                     }
@@ -2706,7 +2722,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = q.play(0);
                     }
                     if let Err(e) = swap_media_location(&instance, &p, &first_url) {
-                        eprintln!("playlist open failed: {e}");
+                        log::error!("playlist open failed: {e}");
                         osd_named(&ui_w, "drop.open-failed", &first_url);
                         return;
                     }
@@ -2728,7 +2744,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return;
                     };
                     if let Err(e) = swap_media_location(&instance, &p, &url) {
-                        eprintln!("dropped stream failed: {e}");
+                        log::error!("dropped stream failed: {e}");
                         osd_named(&ui_w, "drop.open-failed", &url);
                         return;
                     }
@@ -3097,7 +3113,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     vfm_core::format_subtitle_delay(remembered)
                                 );
                                 let weak = ui_weak.clone();
-                                let _ = slint::invoke_from_event_loop(move || {
+                                on_ui_thread(move || {
                                     if let Some(u) = weak.upgrade() {
                                         u.invoke_osd("".into(), label.into());
                                     }
@@ -3108,7 +3124,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 // bookmarks, tags and waveform instead of leaving them
                                 // attached to the new (empty) slot.
                                 let ui_weak_tl = ui_weak.clone();
-                                let _ = slint::invoke_from_event_loop(move || {
+                                on_ui_thread(move || {
                                     if let Some(u) = ui_weak_tl.upgrade() {
                                         timeline_ui::clear_timeline(&u);
                                         u.set_music_mode(false);
@@ -3208,7 +3224,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let sl_for_ui = Arc::clone(&sl);
                             let langs_for_ui = Arc::clone(&langs);
                             let p_for_ui = Arc::clone(&p);
-                            let _ = slint::invoke_from_event_loop(move || {
+                            on_ui_thread(move || {
                                 if let Some(u) = ui_weak_tl.upgrade() {
                                     timeline_ui::push_chapter_rows(&u, chapter_rows);
                                     timeline_ui::push_bookmark_rows(&u, bookmark_rows);
@@ -3276,7 +3292,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let lib_weak_tick = lib_w.clone();
                     let elapsed_lib = elapsed.clone();
                     let duration_lib = duration.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
+                    on_ui_thread(move || {
                         if let Some(u) = ui_weak_tick.upgrade() {
                             u.set_elapsed(elapsed.into());
                             u.set_duration(duration.into());
@@ -3322,7 +3338,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     });
                     if bench_started.is_some() && tick.is_multiple_of(4) {
                         let w = telemetry.lock().unwrap().take_window();
-                        println!(
+                        log::info!(
                             "| {:>6.1} | {:>6.1} | {:>8.2} | {:>9.1} | {:>5.2} | {:>5.2} |",
                             w.decoded_fps,
                             w.presented_fps,
@@ -3346,7 +3362,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if bench_started.is_none()
                             && spawned.elapsed() > Duration::from_secs(secs.saturating_add(45))
                         {
-                            eprintln!(
+                            log::error!(
                                 "VFM bench: playback never started after {}s (state={}, time={} ms) — no numbers to report",
                                 spawned.elapsed().as_secs(),
                                 p.state_code(),
@@ -3396,20 +3412,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     break;
                                 }
                             }
-                            println!(
+                            log::info!(
                                 "\n=== VFM Phase 0 summary ({} chroma, {}s, {}×{}) ===",
                                 args.chroma, secs, args.width, args.height
                             );
-                            println!("decoded frames : {decoded}");
-                            println!("presented      : {presented}");
-                            println!("dropped        : {dropped} ({drop_rate:.2}%)");
-                            println!("decoded fps    : {:.2}", decoded as f32 / measured);
-                            println!("presented fps  : {:.2}", presented as f32 / measured);
-                            println!("avg copy (ms)  : {:.3}", s.avg_copy_ms);
-                            println!("p95 copy (ms)  : {:.3}", s.p95_copy_ms);
+                            log::info!("decoded frames : {decoded}");
+                            log::info!("presented      : {presented}");
+                            log::info!("dropped        : {dropped} ({drop_rate:.2}%)");
+                            log::info!("decoded fps    : {:.2}", decoded as f32 / measured);
+                            log::info!("presented fps  : {:.2}", presented as f32 / measured);
+                            log::info!("avg copy (ms)  : {:.3}", s.avg_copy_ms);
+                            log::info!("p95 copy (ms)  : {:.3}", s.p95_copy_ms);
                             match seek_ms {
-                                Some(ms) => println!("seek latency   : {ms} ms (to {target} ms)"),
-                                None => println!("seek latency   : >3000 ms (to {target} ms)"),
+                                Some(ms) => log::info!("seek latency   : {ms} ms (to {target} ms)"),
+                                None => log::info!("seek latency   : >3000 ms (to {target} ms)"),
                             }
                             let _ = slint::quit_event_loop();
                             // Detached presenter thread may still be inside invoke_from_event_loop;
@@ -3750,7 +3766,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = std::process::Command::new("explorer").arg(&start).spawn();
                     }
                 }
-                Err(e) => eprintln!("folder picker failed: {e}"),
+                Err(e) => log::error!("folder picker failed: {e}"),
             }
             w.set_open_help(String::new().into());
         });
@@ -4532,7 +4548,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ) {
                 Ok(picked) => picked,
                 Err(e) => {
-                    eprintln!("file picker failed: {e}");
+                    log::error!("file picker failed: {e}");
                     return;
                 }
             };
@@ -4593,7 +4609,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match vfm_platform::enumerate_capture_devices() {
             Ok(devices) => open_dialog::push_devices(&open_win, &devices),
             Err(e) => {
-                eprintln!("capture device enumeration failed: {e}");
+                log::error!("capture device enumeration failed: {e}");
                 open_dialog::push_devices(&open_win, &Default::default());
             }
         }
@@ -4825,7 +4841,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let picked = match vfm_platform::pick_files("Open media", label, &extensions) {
                 Ok(picked) => picked,
                 Err(e) => {
-                    eprintln!("file picker failed: {e}");
+                    log::error!("file picker failed: {e}");
                     return;
                 }
             };
@@ -4849,7 +4865,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     open_dialog::push(&w, &state.borrow(), i18n::ui_language());
                 }
                 Ok(None) => {}
-                Err(e) => eprintln!("folder picker failed: {e}"),
+                Err(e) => log::error!("folder picker failed: {e}"),
             }
         });
     }
@@ -4869,7 +4885,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     open_dialog::push(&w, &state.borrow(), i18n::ui_language());
                 }
                 Ok(None) => {}
-                Err(e) => eprintln!("folder picker failed: {e}"),
+                Err(e) => log::error!("folder picker failed: {e}"),
             }
         });
     }
@@ -4902,7 +4918,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             };
             if let Err(error) = do_open(open_media::Target::File(entry.path.clone())) {
-                eprintln!("open recent failed: {error}");
+                log::error!("open recent failed: {error}");
                 open_dialog::status(&w, i18n::ui_language(), "open.status.failed", true);
                 return;
             }
@@ -4951,7 +4967,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let media = match instance.media_from_path(&source) {
                     Ok(media) => media,
                     Err(error) => {
-                        eprintln!("side job media failed: {error}");
+                        log::error!("side job media failed: {error}");
                         open_dialog::status(&w, language, "open.status.failed", true);
                         return;
                     }
@@ -4963,13 +4979,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let job_player = match media.player() {
                     Ok(player) => player,
                     Err(error) => {
-                        eprintln!("side job player failed: {error}");
+                        log::error!("side job player failed: {error}");
                         open_dialog::status(&w, language, "open.status.failed", true);
                         return;
                     }
                 };
                 if let Err(error) = job_player.play() {
-                    eprintln!("side job play failed: {error}");
+                    log::error!("side job play failed: {error}");
                     open_dialog::status(&w, language, "open.status.failed", true);
                     return;
                 }
@@ -5009,7 +5025,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     w.hide().ok();
                 }
                 Err(error) => {
-                    eprintln!("open failed: {error}");
+                    log::error!("open failed: {error}");
                     open_dialog::status(&w, language, "open.status.failed", true);
                 }
             }
@@ -5138,7 +5154,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         if initial.is_some() {
             if let Err(error) = player.play() {
-                eprintln!("initial media play failed: {error}");
+                log::error!("initial media play failed: {error}");
                 ui.set_playing(false);
                 let message = i18n::translate(i18n::ui_language(), "drop.open-failed");
                 ui.invoke_osd("".into(), message.into());
@@ -5392,7 +5408,7 @@ fn apply_preset_for_path(
     };
     let language = i18n::ui_language();
     match presets_ui::apply_for_media(&db, &u, player, subtitles, path) {
-        Some(name) => println!("VFM auto-applied preset '{name}' to {}", path.display()),
+        Some(name) => log::info!("VFM auto-applied preset '{name}' to {}", path.display()),
         None => {
             // No preset matched: the scope label still has to show where a new
             // preset for this episode would land.
@@ -5429,7 +5445,7 @@ fn osd_from_thread(ui: &slint::Weak<PlayerWindow>, key: &str, name: Option<&str>
     let weak = ui.clone();
     let key = key.to_string();
     let name = name.map(|n| n.to_string());
-    let _ = slint::invoke_from_event_loop(move || {
+    on_ui_thread(move || {
         let Some(u) = weak.upgrade() else { return };
         let prefix = i18n::translate(i18n::ui_language(), &key);
         let text = match &name {
@@ -5444,7 +5460,7 @@ fn osd_from_thread(ui: &slint::Weak<PlayerWindow>, key: &str, name: Option<&str>
 fn persist_sync(path: &Path, memory: &Arc<Mutex<vfm_core::SyncMemory>>) {
     let json = memory.lock().unwrap().to_json();
     if let Err(e) = std::fs::write(path, json) {
-        eprintln!("could not save subtitle sync: {e}");
+        log::error!("could not save subtitle sync: {e}");
     }
 }
 
@@ -5468,13 +5484,13 @@ fn load_dropped_subtitle(
                 u.set_subtitle_text("".into());
                 u.set_subtitle_empty(false);
             }
-            println!("VFM loaded {cues} dropped cue(s) from {}", path.display());
+            log::info!("VFM loaded {cues} dropped cue(s) from {}", path.display());
             drop(sc);
             osd_named(ui, "drop.subtitle-added", &name);
         }
         Err(e) => {
             drop(sc);
-            eprintln!("dropped subtitle failed: {e}");
+            log::error!("dropped subtitle failed: {e}");
             osd_named(ui, "drop.open-failed", &name);
         }
     }
@@ -5566,7 +5582,7 @@ fn add_bookmark_at(
     let saved = match vfm_core::add_bookmark(&db, media, time_ms, "") {
         Ok(saved) => saved,
         Err(e) => {
-            eprintln!("add bookmark failed: {e}");
+            log::error!("add bookmark failed: {e}");
             return None;
         }
     };
@@ -5580,7 +5596,7 @@ fn add_bookmark_at(
 /// file's shape never shows under the new one.
 fn clear_waveform(ui: &slint::Weak<PlayerWindow>) {
     let ui = ui.clone();
-    let _ = slint::invoke_from_event_loop(move || {
+    on_ui_thread(move || {
         if let Some(u) = ui.upgrade() {
             u.set_waveform_peaks(slint::ModelRc::new(
                 slint::VecModel::from(Vec::<f32>::new()),
@@ -5602,7 +5618,7 @@ fn spawn_waveform(ui: slint::Weak<PlayerWindow>, dir: PathBuf, media: PathBuf) {
                     timeline_ui::waveform_peaks_for(&waveform, i18n::is_rtl(i18n::ui_language()))
                 })
                 .unwrap_or_default();
-            let _ = slint::invoke_from_event_loop(move || {
+            on_ui_thread(move || {
                 if let Some(u) = ui.upgrade() {
                     timeline_ui::push_waveform(&u, peaks);
                 }
@@ -5646,7 +5662,7 @@ fn skip_media(
         None => swap_media(instance, player, &path),
     };
     if let Err(e) = opened {
-        eprintln!("media skip failed: {e}");
+        log::error!("media skip failed: {e}");
         return;
     }
     *current.lock().unwrap() = path.clone();
@@ -5719,7 +5735,7 @@ fn align_video_to_source(
                 }
             }
             if std::env::var_os("VFM_DEBUG_TRACKS").is_some() {
-                eprintln!(
+                log::error!(
                     "vfm-tracks: player={from_player:?} preparse={from_parse:?} \
                      buffer={:?}",
                     player.frame_bridge().map(|f| (f.width(), f.height()))
@@ -5729,7 +5745,7 @@ fn align_video_to_source(
                 return;
             }
             let Some((width, height)) = size else {
-                eprintln!(
+                log::error!(
                     "vfm: could not learn the source size of {} — the picture may be scaled \
                      into the wrong shape",
                     path.display()
@@ -5766,7 +5782,7 @@ fn align_video_to_source(
                     }
                 }
                 Ok(false) => {}
-                Err(e) => eprintln!("could not match the video size: {e}"),
+                Err(e) => log::error!("could not match the video size: {e}"),
             }
         })
         .ok();
@@ -5894,11 +5910,11 @@ fn engine_test(
     let (smtc_tx, _smtc_rx) = mpsc::channel();
     let _smtc = match smtc::Smtc::attach(smtc_tx) {
         Ok(s) => {
-            println!("SMTC attached");
+            log::info!("SMTC attached");
             Some(s)
         }
         Err(e) => {
-            eprintln!("SMTC unavailable: {e}");
+            log::error!("SMTC unavailable: {e}");
             None
         }
     };
@@ -5906,7 +5922,7 @@ fn engine_test(
     for (index, raw) in args.media.iter().enumerate() {
         let path = PathBuf::from(raw);
         if !path.is_file() {
-            eprintln!("skip missing file: {}", path.display());
+            log::error!("skip missing file: {}", path.display());
             continue;
         }
         let title = path
@@ -5922,13 +5938,13 @@ fn engine_test(
             None
         };
         if let Some(p) = &resume {
-            println!(
+            log::info!(
                 "[{index}] resume {} at {}",
                 path.display(),
                 format_timecode(p.position_ms)
             );
         } else {
-            println!("[{index}] play {}", path.display());
+            log::info!("[{index}] play {}", path.display());
         }
 
         let media = instance.media_from_path(&path)?;
@@ -5990,7 +6006,7 @@ fn engine_test(
                             db.save_progress(&p)?;
                         }
                         PlayerAction::AdvanceQueue => break,
-                        PlayerAction::ShowError(msg) => eprintln!("engine error: {msg}"),
+                        PlayerAction::ShowError(msg) => log::error!("engine error: {msg}"),
                         PlayerAction::None => {}
                     }
                 }
@@ -6009,7 +6025,7 @@ fn engine_test(
         let mut progress = WatchProgress::new(&path, pos, len);
         progress.update_watched();
         db.save_progress(&progress)?;
-        println!(
+        log::info!(
             "[{index}] saved progress {} / {} (watched={})",
             format_timecode(pos),
             format_timecode(len),
@@ -6017,7 +6033,7 @@ fn engine_test(
         );
     }
 
-    println!(
+    log::info!(
         "engine test complete: {} file(s), database at {}",
         args.media.len(),
         db_path_hint(data_dir)
