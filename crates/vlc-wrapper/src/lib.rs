@@ -386,11 +386,8 @@ impl Media {
         let deadline = std::time::Instant::now() + timeout;
         self.parse();
         loop {
-            let mut list: *mut *mut sys::MediaTrack = std::ptr::null_mut();
-            // SAFETY: live media handle; libVLC allocates the array and each entry.
-            let count = unsafe { (self.api.media_tracks_get)(self.handle, &mut list) };
-            if count > 0 && !list.is_null() {
-                return read_tracks(&self.api, self.handle, false);
+            if let Some(summary) = try_read_tracks(&self.api, self.handle) {
+                return summary;
             }
             if std::time::Instant::now() >= deadline {
                 return TrackSummary::default();
@@ -400,24 +397,23 @@ impl Media {
     }
 }
 
-/// Read the track list of a media handle.
+/// Read the track list of a media handle, or `None` when libVLC has not produced one yet.
 ///
-/// `parse_if_empty` triggers a parse when the list comes back empty. Note that
-/// `libvlc_media_parse` is *asynchronous* in libVLC 3.0 — it posts a preparse request and
-/// returns immediately — so a handle that has never been played still reports nothing on the
-/// next line. A handle the player owns is already demuxed and needs no parse at all, which is
-/// why `MediaPlayer::media_tracks` passes `false`.
-fn read_tracks(api: &VlcApi, handle: *mut c_void, parse_if_empty: bool) -> TrackSummary {
+/// libVLC documents the returned array as caller-owned whenever it is returned, so it is
+/// released on every path. `count == 0` does not mean the pointer is NULL: the array is
+/// `calloc`-ed, and Windows' `calloc(0, …)` returns a valid non-NULL block. Treating zero as
+/// "nothing allocated" is exactly how the previous double-get leaked.
+fn try_read_tracks(api: &VlcApi, handle: *mut c_void) -> Option<TrackSummary> {
     let mut list: *mut *mut sys::MediaTrack = std::ptr::null_mut();
     // SAFETY: live media handle; libVLC allocates the array and each entry.
-    let mut count = unsafe { (api.media_tracks_get)(handle, &mut list) };
-    if count == 0 && parse_if_empty {
-        // A handle that was never played has no track list yet; parse once and retry.
-        unsafe { (api.media_parse)(handle) };
-        count = unsafe { (api.media_tracks_get)(handle, &mut list) };
-    }
+    let count = unsafe { (api.media_tracks_get)(handle, &mut list) };
     if count == 0 || list.is_null() {
-        return TrackSummary::default();
+        if !list.is_null() {
+            // SAFETY: the array came from libVLC; releasing with its own count is the
+            // documented pairing, and count may legitimately be zero here.
+            unsafe { (api.media_tracks_release)(list, count) };
+        }
+        return None;
     }
     let mut summary = TrackSummary::default();
     for index in 0..count as usize {
@@ -481,7 +477,28 @@ fn read_tracks(api: &VlcApi, handle: *mut c_void, parse_if_empty: bool) -> Track
     }
     // SAFETY: frees the array and every entry libVLC allocated for us.
     unsafe { (api.media_tracks_release)(list, count) };
-    summary
+    Some(summary)
+}
+
+/// Read the track list of a media handle.
+///
+/// `parse_if_empty` triggers a parse when the list comes back empty. Note that
+/// `libvlc_media_parse` is *asynchronous* in libVLC 3.0 — it posts a preparse request and
+/// returns immediately — so a handle that has never been played still reports nothing on the
+/// next line. A handle the player owns is already demuxed and needs no parse at all, which is
+/// why `MediaPlayer::media_tracks` passes `false`.
+fn read_tracks(api: &VlcApi, handle: *mut c_void, parse_if_empty: bool) -> TrackSummary {
+    if let Some(summary) = try_read_tracks(api, handle) {
+        return summary;
+    }
+    if parse_if_empty {
+        // A handle that was never played has no track list yet; parse once and retry.
+        unsafe { (api.media_parse)(handle) };
+        if let Some(summary) = try_read_tracks(api, handle) {
+            return summary;
+        }
+    }
+    TrackSummary::default()
 }
 
 /// Copy a `libvlc_track_description_t` linked list into owned strings, then release it.
