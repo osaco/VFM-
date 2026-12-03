@@ -1107,8 +1107,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let db = Rc::clone(&db);
         lib.on_add_folder(move || {
             let Some(w) = lib_w.upgrade() else { return };
-            let Some(dir) = vfm_platform::pick_folder("Add a folder to the library") else {
-                return;
+            let dir = match vfm_platform::pick_folder("Add a folder to the library") {
+                Ok(Some(dir)) => dir,
+                Ok(None) => return,
+                Err(e) => {
+                    eprintln!("folder picker failed: {e}");
+                    return;
+                }
             };
             let count = {
                 let mut c = controller.lock().unwrap();
@@ -1125,8 +1130,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let play = Rc::clone(&play_paths);
         let extensions = media_extensions.clone();
         lib.on_add_file(move || {
-            let picked = vfm_platform::pick_files("Open media", "Media files", &extensions);
-            play(picked);
+            match vfm_platform::pick_files("Open media", "Media files", &extensions) {
+                Ok(picked) => play(picked),
+                Err(e) => eprintln!("file picker failed: {e}"),
+            }
         });
     }
     {
@@ -3728,16 +3735,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 PathBuf::from(raw.trim())
             };
-            if let Some(folder) = vfm_platform::pick_folder("Choose a folder") {
-                state.apply_text(
-                    &store,
-                    i18n::ui_language(),
-                    key.as_str(),
-                    &folder.display().to_string(),
-                );
-                state.refresh_chrome(&w, &store.get(), i18n::ui_language());
-            } else if start.is_dir() {
-                let _ = std::process::Command::new("explorer").arg(&start).spawn();
+            match vfm_platform::pick_folder("Choose a folder") {
+                Ok(Some(folder)) => {
+                    state.apply_text(
+                        &store,
+                        i18n::ui_language(),
+                        key.as_str(),
+                        &folder.display().to_string(),
+                    );
+                    state.refresh_chrome(&w, &store.get(), i18n::ui_language());
+                }
+                Ok(None) => {
+                    if start.is_dir() {
+                        let _ = std::process::Command::new("explorer").arg(&start).spawn();
+                    }
+                }
+                Err(e) => eprintln!("folder picker failed: {e}"),
             }
             w.set_open_help(String::new().into());
         });
@@ -4512,8 +4525,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let refresh = Rc::clone(&refresh_layout);
         let db = Rc::clone(&db);
         customize_win.on_import_profile(move || {
-            let picked =
-                vfm_platform::pick_files("Import layout profile", "Layout profile", &["json"]);
+            let picked = match vfm_platform::pick_files(
+                "Import layout profile",
+                "Layout profile",
+                &["json"],
+            ) {
+                Ok(picked) => picked,
+                Err(e) => {
+                    eprintln!("file picker failed: {e}");
+                    return;
+                }
+            };
             let ok = picked
                 .first()
                 .map(|path| state.borrow_mut().import_profile(&db, path))
@@ -4566,8 +4588,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         strings_ui::apply_open(&open_win, language);
         open_dialog::push(&open_win, &open_state.borrow(), language);
         // Real DirectShow devices only: the panel hides the picker when Windows reports none,
-        // and the typed fields remain available in either case.
-        open_dialog::push_devices(&open_win, &vfm_platform::enumerate_capture_devices());
+        // and the typed fields remain available in either case. A COM failure is logged and
+        // shown as "no device" rather than pretending the machine has no hardware.
+        match vfm_platform::enumerate_capture_devices() {
+            Ok(devices) => open_dialog::push_devices(&open_win, &devices),
+            Err(e) => {
+                eprintln!("capture device enumeration failed: {e}");
+                open_dialog::push_devices(&open_win, &Default::default());
+            }
+        }
         open_dialog::status(&open_win, language, "open.status.ready", false);
         if let Ok(db) = LibraryStore::open(&data_dir.join("library.sqlite")) {
             let entries = db.recent_entries(24).unwrap_or_default();
@@ -4793,7 +4822,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .first()
                 .map(|(label, exts)| (*label, exts.to_vec()))
                 .unwrap_or(("Video files", Vec::new()));
-            let picked = vfm_platform::pick_files("Open media", label, &extensions);
+            let picked = match vfm_platform::pick_files("Open media", label, &extensions) {
+                Ok(picked) => picked,
+                Err(e) => {
+                    eprintln!("file picker failed: {e}");
+                    return;
+                }
+            };
             if let Some(first) = picked.first() {
                 let mut s = state.borrow_mut();
                 s.path_text = first.display().to_string();
@@ -4808,9 +4843,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ow = open_win.as_weak();
         open_win.on_browse_folder(move || {
             let Some(w) = ow.upgrade() else { return };
-            if let Some(folder) = vfm_platform::pick_folder("Choose a folder") {
-                state.borrow_mut().path_text = folder.display().to_string();
-                open_dialog::push(&w, &state.borrow(), i18n::ui_language());
+            match vfm_platform::pick_folder("Choose a folder") {
+                Ok(Some(folder)) => {
+                    state.borrow_mut().path_text = folder.display().to_string();
+                    open_dialog::push(&w, &state.borrow(), i18n::ui_language());
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("folder picker failed: {e}"),
             }
         });
     }
@@ -4819,14 +4858,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ow = open_win.as_weak();
         open_win.on_browse_destination(move || {
             let Some(w) = ow.upgrade() else { return };
-            if let Some(folder) = vfm_platform::pick_folder("Save converted file in") {
-                let current = state.borrow().destination.clone();
-                let name = Path::new(&current)
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "converted.mp4".to_string());
-                state.borrow_mut().destination = folder.join(name).display().to_string();
-                open_dialog::push(&w, &state.borrow(), i18n::ui_language());
+            match vfm_platform::pick_folder("Save converted file in") {
+                Ok(Some(folder)) => {
+                    let current = state.borrow().destination.clone();
+                    let name = Path::new(&current)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "converted.mp4".to_string());
+                    state.borrow_mut().destination = folder.join(name).display().to_string();
+                    open_dialog::push(&w, &state.borrow(), i18n::ui_language());
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("folder picker failed: {e}"),
             }
         });
     }

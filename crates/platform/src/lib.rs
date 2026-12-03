@@ -4,6 +4,43 @@
 //! the Win32 API live here behind safe functions. Everything is `cfg(windows)`; other
 //! targets fall back to conservative defaults.
 
+/// A Win32/COM call failed in a way the caller has to surface to the user.
+///
+/// The empty-result fallbacks are only for *legitimate* emptiness (no device, no
+/// clipboard text, the user cancelled a dialog). A failed `CoInitializeEx` is different:
+/// COM is unusable for the rest of the call, so continuing would silently return "nothing
+/// found" for a reason the user cannot see. This type carries that reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlatformError {
+    operation: &'static str,
+    code: i32,
+    message: String,
+}
+
+impl PlatformError {
+    /// Wrap a failed HRESULT. `S_FALSE` never reaches this: it is a success.
+    #[cfg(windows)]
+    fn com(operation: &'static str, hr: windows::core::HRESULT) -> Self {
+        Self {
+            operation,
+            code: hr.0,
+            message: windows::core::Error::from_hresult(hr).message(),
+        }
+    }
+}
+
+impl std::fmt::Display for PlatformError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} failed (0x{:08X}): {}",
+            self.operation, self.code as u32, self.message
+        )
+    }
+}
+
+impl std::error::Error for PlatformError {}
+
 /// Whether Windows is currently in light mode.
 ///
 /// Reads `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\
@@ -37,12 +74,18 @@ pub fn system_uses_light_theme() -> bool {
     false
 }
 
-/// Native "open file" dialog. Returns the chosen paths, or an empty list when cancelled.
+/// Native "open file" dialog. Returns the chosen paths (empty when cancelled).
 ///
 /// `filter_label`/`extensions` build a single file-type filter (extensions without dots,
 /// e.g. `["mp4", "mkv"]`). The dialog is modal to the foreground window.
+///
+/// Fails only when COM cannot be used on this thread; a cancelled dialog is `Ok(vec![])`.
 #[cfg(windows)]
-pub fn pick_files(title: &str, filter_label: &str, extensions: &[&str]) -> Vec<std::path::PathBuf> {
+pub fn pick_files(
+    title: &str,
+    filter_label: &str,
+    extensions: &[&str],
+) -> Result<Vec<std::path::PathBuf>, PlatformError> {
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
@@ -57,8 +100,17 @@ pub fn pick_files(title: &str, filter_label: &str, extensions: &[&str]) -> Vec<s
     // SAFETY: every call below is a documented shell/COM entry point. The apartment is
     // initialised for this thread and released before returning; handles are dropped by RAII.
     unsafe {
+        // CoInitializeEx returns S_OK for a fresh apartment and S_FALSE when COM is
+        // already initialised on this thread. BOTH are successful calls and each one must
+        // be balanced by exactly one CoUninitialize (Microsoft docs), so ownership is
+        // `is_ok()` -- not `== S_OK`. Only a failed call (e.g. RPC_E_CHANGED_MODE, when the
+        // thread already lives in an MTA) has nothing to release, and it is reported
+        // instead of silently yielding an empty result.
         let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let owned = hr.is_ok();
+        if hr.is_err() {
+            return Err(PlatformError::com("CoInitializeEx", hr));
+        }
         let dialog: Result<IFileOpenDialog, _> =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL);
         if let Ok(dialog) = dialog {
@@ -98,7 +150,7 @@ pub fn pick_files(title: &str, filter_label: &str, extensions: &[&str]) -> Vec<s
             CoUninitialize();
         }
     }
-    out
+    Ok(out)
 }
 
 #[cfg(windows)]
@@ -127,9 +179,9 @@ unsafe fn collect_paths(
     paths
 }
 
-/// Native folder picker. `None` when the user cancels.
+/// Native folder picker. `Ok(None)` when the user cancels.
 #[cfg(windows)]
-pub fn pick_folder(title: &str) -> Option<std::path::PathBuf> {
+pub fn pick_folder(title: &str) -> Result<Option<std::path::PathBuf>, PlatformError> {
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_APARTMENTTHREADED,
@@ -142,8 +194,13 @@ pub fn pick_folder(title: &str) -> Option<std::path::PathBuf> {
     let mut out = None;
     // SAFETY: as above — apartment init/teardown around documented shell calls.
     unsafe {
+        // Same rule as `pick_files`: S_OK and S_FALSE both own a CoUninitialize call,
+        // a failed HRESULT owns none and is reported.
         let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let owned = hr.is_ok();
+        if hr.is_err() {
+            return Err(PlatformError::com("CoInitializeEx", hr));
+        }
         let dialog: Result<IFileOpenDialog, _> =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL);
         if let Ok(dialog) = dialog {
@@ -170,7 +227,7 @@ pub fn pick_folder(title: &str) -> Option<std::path::PathBuf> {
             CoUninitialize();
         }
     }
-    out
+    Ok(out)
 }
 
 /// Text currently on the clipboard, if it is a plain Unicode string.
@@ -260,8 +317,11 @@ impl CaptureDevices {
 /// Enumerate video and audio capture devices through the DirectShow system device
 /// enumerator. The call initialises and tears down its own COM apartment, so it is safe to
 /// call from any thread at any time.
+///
+/// Fails only when COM cannot be used on this thread; "no device attached" is `Ok` with
+/// empty lists.
 #[cfg(windows)]
-pub fn enumerate_capture_devices() -> CaptureDevices {
+pub fn enumerate_capture_devices() -> Result<CaptureDevices, PlatformError> {
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 
     /// `CLSID_VideoInputDeviceCategory`.
@@ -276,17 +336,20 @@ pub fn enumerate_capture_devices() -> CaptureDevices {
     // below is a documented shell/com entry point; the enumerator and moniker handles are
     // released by RAII, and the VARIANT is cleared explicitly after each read.
     unsafe {
+        // S_OK and S_FALSE are both successes and both need CoUninitialize; a failure
+        // means COM is unusable here and is reported rather than shown as "no devices".
         let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let owned = hr.is_ok();
-        // A failure here (for example an apartment already on a different model) does not
-        // make the call unsafe — COM is still initialised — so we still attempt enumeration.
+        if hr.is_err() {
+            return Err(PlatformError::com("CoInitializeEx", hr));
+        }
         out.video = collect_devices(&VIDEO_CATEGORY);
         out.audio = collect_devices(&AUDIO_CATEGORY);
         if owned {
             CoUninitialize();
         }
     }
-    out
+    Ok(out)
 }
 
 /// Read the `FriendlyName` of every moniker in one DirectShow device category.
@@ -361,18 +424,22 @@ unsafe fn collect_devices(category: &windows::core::GUID) -> Vec<String> {
 }
 
 #[cfg(not(windows))]
-pub fn enumerate_capture_devices() -> CaptureDevices {
-    CaptureDevices::default()
+pub fn enumerate_capture_devices() -> Result<CaptureDevices, PlatformError> {
+    Ok(CaptureDevices::default())
 }
 
 #[cfg(not(windows))]
-pub fn pick_files(_title: &str, _label: &str, _extensions: &[&str]) -> Vec<std::path::PathBuf> {
-    Vec::new()
+pub fn pick_files(
+    _title: &str,
+    _label: &str,
+    _extensions: &[&str],
+) -> Result<Vec<std::path::PathBuf>, PlatformError> {
+    Ok(Vec::new())
 }
 
 #[cfg(not(windows))]
-pub fn pick_folder(_title: &str) -> Option<std::path::PathBuf> {
-    None
+pub fn pick_folder(_title: &str) -> Result<Option<std::path::PathBuf>, PlatformError> {
+    Ok(None)
 }
 
 #[cfg(not(windows))]
@@ -443,8 +510,8 @@ mod tests {
     fn capture_enumeration_is_total_and_repeatable() {
         // The host may have no capture device at all; the call must still be total, must not
         // panic, and must return the same shape on a second call.
-        let first = super::enumerate_capture_devices();
-        let second = super::enumerate_capture_devices();
+        let first = super::enumerate_capture_devices().expect("COM is usable on this host");
+        let second = super::enumerate_capture_devices().expect("COM is usable on this host");
         assert_eq!(first, second);
         for name in first.video.iter().chain(first.audio.iter()) {
             assert!(!name.trim().is_empty(), "device names must be non-blank");
@@ -456,6 +523,21 @@ mod tests {
                 assert!(seen.insert(name), "duplicate device name: {name}");
             }
         }
+    }
+
+    #[test]
+    fn a_platform_error_names_the_call_and_its_code() {
+        // S_FALSE is a success and must never be built into an error; a failure carries
+        // both the operation name and the HRESULT for the log.
+        let error = super::PlatformError {
+            operation: "CoInitializeEx",
+            code: 0x8001_0106u32 as i32, // RPC_E_CHANGED_MODE
+            message: "changed mode".into(),
+        };
+        let text = error.to_string();
+        assert!(text.contains("CoInitializeEx"), "{text}");
+        assert!(text.contains("80010106"), "{text}");
+        assert!(text.contains("changed mode"), "{text}");
     }
 
     #[test]
