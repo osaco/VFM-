@@ -49,7 +49,7 @@ def render_rust(keys: list[str]) -> str:
         "use slint::ComponentHandle;",
         "use vfm_core::Language;",
         "",
-        "use crate::{i18n, AppWindow, GalleryWindow, LibraryWindow, OnboardingWindow, CustomizeWindow, OpenMediaWindow, PipWindow, PlayerWindow, SettingsWindow, Strings};",
+        "use crate::{i18n, GalleryWindow, LibraryWindow, OnboardingWindow, CustomizeWindow, OpenMediaWindow, PipWindow, PlayerWindow, SettingsWindow, Strings};",
         "",
     ]
 
@@ -67,7 +67,6 @@ def render_rust(keys: list[str]) -> str:
             )
         lines.extend(["}", ""])
 
-    apply_fn("apply_app", "AppWindow")
     apply_fn("apply_gallery", "GalleryWindow")
     apply_fn("apply_player", "PlayerWindow")
     apply_fn("apply_pip", "PipWindow")

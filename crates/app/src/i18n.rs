@@ -10,7 +10,6 @@ use vfm_core::Language;
 pub const KEYS: &[&str] = &[
     "app.title",
     "app.short",
-    "app.spike-title",
     "gallery.title",
     "gallery.subtitle",
     "gallery.theme",
@@ -650,7 +649,6 @@ pub const KEYS: &[&str] = &[
 const EN: &[(&str, &str)] = &[
     ("app.title", "Video for me"),
     ("app.short", "VFM"),
-    ("app.spike-title", "VFM pipeline demo"),
     ("gallery.title", "Component gallery"),
     (
         "gallery.subtitle",
@@ -1296,7 +1294,6 @@ const EN: &[(&str, &str)] = &[
 const AR: &[(&str, &str)] = &[
     ("app.title", "فيديو من أجلي"),
     ("app.short", "في إف إم"),
-    ("app.spike-title", "عرض مسار في إف إم"),
     ("gallery.title", "معرض المكوّنات"),
     (
         "gallery.subtitle",

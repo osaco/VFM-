@@ -32,7 +32,7 @@ Markers used throughout:
 | item | status | note |
 |---|---|---|
 | Rendering intact after the shortcut restructure | **FIXED / VERIFIED** | [`evidence/lib-library.png`](evidence/lib-library.png) |
-| Back / Forward were fake (they moved the sidebar index) | **FIXED / VERIFIED** | real `NavHistory`; see [`KEYBOARD_SHORTCUTS.md`](KEYBOARD_SHORTCUTS.md) |
+| Back / Forward were fake (they moved the sidebar index) | **FIXED / VERIFIED** | real `NavHistory`; see [`shortcut-system.md`](shortcut-system.md) |
 | Back / Forward never showed a disabled state | **FIXED / VERIFIED** | the reference dims whichever arrow has nowhere to go. Added `can-go-back` / `can-go-forward`, set inside the same lock that mutates the history so the arrows cannot disagree with the controller. `VfmIconButton.disabled` already gave 0.45 opacity, so no new styling was invented. Capture: [`evidence/lib-library.png`](evidence/lib-library.png) — both arrows dimmed at Home |
 | Empty state ("Nothing here yet" + Open Media / Add folder) | **VERIFIED OK** | present, correctly centred, actions visible |
 | Icon rail on the far left (7 icons) separate from the sidebar | **FOUND — NOT FIXED** | ours merges the rail into one labelled sidebar. This is a structural difference from the reference, not a bug; changing it re-plans the whole screen and should be a design decision, not an audit side-effect |

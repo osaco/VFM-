@@ -8,7 +8,7 @@ because it compiled.
 | file | covers |
 |---|---|
 | [`SEEK_PREVIEW.md`](SEEK_PREVIEW.md) | the P0: timeline thumbnail preview — root cause, fix, 9 live captures |
-| [`KEYBOARD_SHORTCUTS.md`](KEYBOARD_SHORTCUTS.md) | shortcut routing, dead bindings, fake Back/Forward, key repeat, 4 new actions |
+| [`shortcut-system.md`](shortcut-system.md) | shortcut routing, dead bindings, fake Back/Forward, key repeat, 4 new actions |
 | [`UI_AUDIT.md`](UI_AUDIT.md) | screen-by-screen: player, library, onboarding, settings, RTL, hover, performance |
 | [`FIGMA_COMPARISON.md`](FIGMA_COMPARISON.md) | design match, what could not be decoded and why, open differences |
 | [`../KEYBOARD_SHORTCUTS.md`](../KEYBOARD_SHORTCUTS.md) | the generated reference table (46 actions) |

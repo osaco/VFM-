@@ -308,7 +308,7 @@ ASS/SSA تفسير subset، وترميزات BOM/Windows-1256 مغطاة وبع�
 - [UI/UX audit السابق](UI_AUDIT.md)
 - [سجل engineering audit](README.md)
 - [تدقيق seek preview](SEEK_PREVIEW.md)
-- [تدقيق hotkeys](KEYBOARD_SHORTCUTS.md)
+- [تدقيق hotkeys](shortcut-system.md)
 - [خطة المراحل](../../PHASES.md)
 - [قائمة الاختبار](../testing.md)
 - [رموز التصميم](../../design/tokens.md)
@@ -317,7 +317,7 @@ ASS/SSA تفسير subset، وترميزات BOM/Windows-1256 مغطاة وبع�
 
 ## 13. تدقيق الاختصارات بالتفصيل وتجربة استخدامها
 
-مصدر الاختصارات الحالي هو `crates/core/src/hotkeys.rs`، والجدول المولد المقابل هو [KEYBOARD_SHORTCUTS.md](../KEYBOARD_SHORTCUTS.md). عدد الإجراءات **46**: منها **44 لها اختصار افتراضي**، واثنان بلا اختصار افتراضي عمدًا. القائمة التالية تعرض كل إجراء كما هو معرّف حاليًا، لا مجرد الاختصارات الظاهرة في README.
+مصدر الاختصارات الحالي هو `crates/core/src/hotkeys.rs`، والجدول المولد المقابل هو [shortcut-system.md](../shortcut-system.md). عدد الإجراءات **46**: منها **44 لها اختصار افتراضي**، واثنان بلا اختصار افتراضي عمدًا. القائمة التالية تعرض كل إجراء كما هو معرّف حاليًا، لا مجرد الاختصارات الظاهرة في README.
 
 ### 13.1 قائمة الإجراءات والاختصارات
 
