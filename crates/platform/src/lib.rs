@@ -230,6 +230,24 @@ pub fn pick_folder(title: &str) -> Result<Option<std::path::PathBuf>, PlatformEr
     Ok(out)
 }
 
+/// Length of the NUL-terminated UTF-16 string at `ptr`, never reading past `limit` units.
+///
+/// The bound is checked *before* each dereference: with the conditions the other way round
+/// the loop reads `ptr[limit]` once before stopping, which is one element out of bounds when
+/// the block is exactly `limit` units long.
+///
+/// # Safety
+///
+/// `ptr` must point at `limit` readable UTF-16 units, or at a NUL terminator before them.
+#[cfg(windows)]
+unsafe fn utf16_len_capped(ptr: *const u16, limit: usize) -> usize {
+    let mut len = 0usize;
+    while len < limit && unsafe { *ptr.add(len) } != 0 {
+        len += 1;
+    }
+    len
+}
+
 /// Text currently on the clipboard, if it is a plain Unicode string.
 #[cfg(windows)]
 pub fn clipboard_text() -> Option<String> {
@@ -238,6 +256,8 @@ pub fn clipboard_text() -> Option<String> {
     use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
 
     const CF_UNICODETEXT: u32 = 13;
+    /// Upper bound on how much clipboard text is copied; longer text is truncated.
+    const MAX_CLIPBOARD_UNITS: usize = 32_768;
     // SAFETY: the clipboard is opened and always closed; the global block is locked while we
     // read it and unlocked before we return.
     unsafe {
@@ -252,10 +272,7 @@ pub fn clipboard_text() -> Option<String> {
                 if ptr.is_null() {
                     None
                 } else {
-                    let mut len = 0usize;
-                    while *ptr.add(len) != 0 && len < 32_768 {
-                        len += 1;
-                    }
+                    let len = utf16_len_capped(ptr, MAX_CLIPBOARD_UNITS);
                     let slice = std::slice::from_raw_parts(ptr, len);
                     let value = String::from_utf16_lossy(slice);
                     let _ = GlobalUnlock(global);
@@ -494,6 +511,23 @@ mod tests {
     fn missing_clipboard_is_not_an_error() {
         // Nothing guarantees text on the clipboard; the call must stay total.
         let _ = super::clipboard_text();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn utf16_scan_stops_at_the_cap_before_reading_past_it() {
+        // Exactly `limit` units with no terminator: the scan must stop at the bound and
+        // never touch index `limit` (which would be out of bounds here).
+        let block: Vec<u16> = vec![0x41; 4];
+        let len = unsafe { super::utf16_len_capped(block.as_ptr(), 4) };
+        assert_eq!(len, 4);
+        // A terminator before the cap wins.
+        let terminated: Vec<u16> = vec![0x41, 0x42, 0, 0x43];
+        let len = unsafe { super::utf16_len_capped(terminated.as_ptr(), 4) };
+        assert_eq!(len, 2);
+        // A zero limit reads nothing at all.
+        let len = unsafe { super::utf16_len_capped(block.as_ptr(), 0) };
+        assert_eq!(len, 0);
     }
 
     #[test]
