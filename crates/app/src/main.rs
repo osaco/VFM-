@@ -684,19 +684,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let initial: Option<PathBuf> = args.media.first().map(|p| absolutize(Path::new(p)));
     // No media means no title. A placeholder path used to leak "(library)" into the title bar.
     let seed = initial.clone().unwrap_or_default();
-    // Size the callback buffer to the file's real resolution. The 1920x1080 default only
-    // applies to a library-first start, where opening a file re-arms the pipeline anyway.
-    let mut startup_size = (args.width, args.height);
+    // The buffer starts at the requested size and is corrected asynchronously: once
+    // playback starts, `align_video_to_source` probes the real track size on a worker
+    // thread and re-arms the callbacks. Waiting for the preparse here blocked the UI
+    // thread for up to 400 ms before the first window was even created, for a size the
+    // background probe learns anyway.
+    let startup_size = (args.width, args.height);
     let mut raw_player = if let Some(ref path) = initial {
-        let media = instance.media_from_path(path)?;
-        // A short wait beats a wrong buffer: the preparse is asynchronous, and if it has not
-        // landed yet the vout is created at the default 16:9 size and the file is stretched.
-        if let Some(video) = media.tracks_wait(Duration::from_millis(400)).video {
-            if video.width > 0 && video.height > 0 {
-                startup_size = (video.width, video.height);
-            }
-        }
-        media.player()?
+        instance.media_from_path(path)?.player()?
     } else {
         instance.empty_player()?
     };
