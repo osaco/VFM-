@@ -293,22 +293,20 @@ fullscreen captures are committed as `docs/compare/phase-11-fullscreen-*.png`.
 
 ## Close safety (automated)
 
-`tools/close_stress.py` launches the app, drives it into a state, and closes the window with
-`WM_CLOSE` - the same message the title-bar X sends - counting a run as a crash when the
-process exits non-zero, writes `crash.log`, or logs a panic.
+`tools/close_stress.py` launches the app, drives it into a state, closes the window with
+`WM_CLOSE` (the same message the title-bar X sends) and classifies *why* the process ended:
+`exited` (the app's own code), `harness-kill` (startup or close timeout), or `hang`
+(diagnostics recorded on a close timeout). A run is a crash only when the app exits by
+itself with a non-zero code, writes `fatal.log`, or leaves a dump.
 
-| scenario | what the close races |
-|---|---|
-| `playing` | libVLC vout + presenter thread while a frame is being copied |
-| `paused` | a stopped-but-live vout |
-| `finished` | EndReached handling (auto-advance, progress save) |
-| `mid-drop` | `WM_DROPFILES` posted, then the window closed immediately (off-thread folder scan) |
+Full method, per-state rates and the decision about the WndProc rewrite:
+[`audit/CLOSE_SAFETY.md`](audit/CLOSE_SAFETY.md). Headline: 800 runs (200 per state) gave
+0/200 playing, 0/200 paused, 3/200 ended (all our own 40 s kill, not crashes),
+0/200 mid-drag-and-drop, and **zero** `0xFFFFFFFF`; 500 further `ended` runs were clean.
 
-Result (2026-12-03, `target/debug/VFM.exe`, 10 runs per scenario): **38/40 clean**.
-Two runs (`playing` #9, `finished` #9) exited with `0xFFFFFFFF` but produced **no**
-`crash.log`, **no** panic in `vfm.log`, and **no** Windows Error Reporting event naming
-VFM. A re-run of those two scenarios was **20/20 clean** (60 launches in total). The exit
-is therefore unexplained and not reproduced; a possible external cause (security software
-terminating a freshly built unsigned binary) is unverified. Re-run before a release and
-treat a recurrence with a WER dump as the trigger for the `SetWindowSubclass` +
-`catch_unwind` teardown rework.
+Prove the dump path itself works (`DumpType` 2, full memory):
+
+```powershell
+VFM.exe --data-dir D:\tmp\crashtest --crash-test
+# expect dumps/fatal.log with exception=0xC0000005 and a .dmp of ~100 MB+
+```
