@@ -74,6 +74,21 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
+/// Canonical comparison key for a path: `/` separators, no trailing separator, Unicode
+/// lowercase, no verbatim prefix. `to_lowercase` is Unicode-aware, unlike SQLite's `lower`.
+fn path_key(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    let text = text.strip_prefix("//?/").unwrap_or(&text);
+    text.trim_end_matches('/').to_lowercase()
+}
+
+/// Whether `path` is the folder itself or a descendant of it, on whole path segments.
+fn path_is_under(path: &Path, folder_key: &str) -> bool {
+    let key = path_key(path);
+    key.strip_prefix(folder_key)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// A handle to the VFM database. All methods take `&self`; SQLite serialises internally.
 pub struct LibraryStore {
     conn: Connection,
@@ -438,21 +453,24 @@ impl LibraryStore {
         )
     }
 
-    /// All media whose path is under `folder` (case-insensitive prefix, path-separator safe).
+    /// All media whose path is under `folder` (case-insensitive, path-separator safe).
+    ///
+    /// Matching happens in Rust, not in SQL. SQLite's `lower()` folds ASCII only, so a
+    /// folder called `موسيقى` or `Café` would never match its own files, and `LIKE` without
+    /// an `ESCAPE` clause treats `%` and `_` in the folder name as wildcards (`Season_1`
+    /// would also match `SeasonX1`). One pass over the library is cheap and exactly correct.
     pub fn entries_in_folder(&self, folder: &Path) -> Result<Vec<LibraryEntry>, rusqlite::Error> {
-        let prefix = format!(
-            "{}/",
-            folder
-                .to_string_lossy()
-                .replace('\\', "/")
-                .trim_end_matches('/')
-        );
-        let mut stmt = self.conn.prepare(&format!(
-            "SELECT {} FROM media WHERE replace(lower(path), '\\', '/') LIKE ?1 ORDER BY path",
-            Self::ENTRY_COLUMNS
-        ))?;
-        let rows = stmt.query_map(params![format!("{prefix}%")], Self::map_entry)?;
-        rows.collect()
+        let target = path_key(folder);
+        if target.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut rows: Vec<LibraryEntry> = self
+            .all_entries()?
+            .into_iter()
+            .filter(|entry| path_is_under(&entry.path, &target))
+            .collect();
+        rows.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(rows)
     }
 
     pub fn set_pinned(&self, path: &Path, pinned: bool) -> Result<(), rusqlite::Error> {
@@ -598,6 +616,102 @@ mod tests {
         let all = db.presets("folder").unwrap();
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].1, "{\"delay\":120}");
+    }
+
+    #[test]
+    fn entries_in_folder_matches_whole_segments() {
+        let db = LibraryStore::in_memory().unwrap();
+        for path in [
+            "C:/Shows/S01/ep1.mkv",
+            "C:/Shows/S010/ep2.mkv",
+            "C:/Shows/S01x/ep3.mkv",
+        ] {
+            db.upsert_entry(&LibraryEntry::new(path).unwrap()).unwrap();
+        }
+        // A prefix that is not a folder boundary must not match.
+        assert_eq!(
+            db.entries_in_folder(Path::new("C:/Shows/S01"))
+                .unwrap()
+                .len(),
+            1
+        );
+        // Same folder written with backslashes and different case.
+        assert_eq!(
+            db.entries_in_folder(Path::new(r"c:\shows\s01"))
+                .unwrap()
+                .len(),
+            1
+        );
+        // The parent folder contains all three.
+        assert_eq!(
+            db.entries_in_folder(Path::new("C:/Shows")).unwrap().len(),
+            3
+        );
+    }
+
+    #[test]
+    fn entries_in_folder_treats_like_wildcards_literally() {
+        let db = LibraryStore::in_memory().unwrap();
+        for path in [
+            "C:/Media/Season_1/ep1.mkv",
+            "C:/Media/SeasonX1/ep2.mkv",
+            "C:/Media/100%/ep3.mkv",
+            "C:/Media/1000/ep4.mkv",
+        ] {
+            db.upsert_entry(&LibraryEntry::new(path).unwrap()).unwrap();
+        }
+        // `_` and `%` are ordinary characters in a folder name, not LIKE wildcards.
+        assert_eq!(
+            db.entries_in_folder(Path::new("C:/Media/Season_1"))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            db.entries_in_folder(Path::new("C:/Media/100%"))
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn entries_in_folder_handles_arabic_and_accented_names() {
+        let db = LibraryStore::in_memory().unwrap();
+        for path in [
+            "D:/مكتبة/أفلام/فيلم.mkv",
+            "D:/مكتبة/مسلسلات/حلقة.mkv",
+            "D:/مكتبة/Café/clip.mp4",
+            "D:/مكتبة/Cafe/clip2.mp4",
+        ] {
+            db.upsert_entry(&LibraryEntry::new(path).unwrap()).unwrap();
+        }
+        // Arabic has no case, but the path must still match exactly and only.
+        assert_eq!(
+            db.entries_in_folder(Path::new("D:/مكتبة/أفلام"))
+                .unwrap()
+                .len(),
+            1
+        );
+        // `Café` and `Cafe` are different folders...
+        assert_eq!(
+            db.entries_in_folder(Path::new("D:/مكتبة/Café"))
+                .unwrap()
+                .len(),
+            1
+        );
+        // ...but an accented folder matches when its case differs (É -> é), which
+        // SQLite's ASCII-only lower() could never do.
+        assert_eq!(
+            db.entries_in_folder(Path::new("D:/مكتبة/CAFÉ"))
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            db.entries_in_folder(Path::new("D:/مكتبة")).unwrap().len(),
+            4
+        );
     }
 
     #[test]
