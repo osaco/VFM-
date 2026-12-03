@@ -174,7 +174,11 @@ export component PlayerWindow inherits Window {
     property <length> next-x: root.compact-bar ? 92px : 116px;
     property <length> elapsed-x: root.compact-bar ? 132px : 180px;
     property <length> seek-x: root.compact-bar ? root.bar-inset : 254px;
-    property <length> title-width: max(0px, root.width - 276px);
+    // Keeps the centred title clear of the right-hand button cluster: left offset (80px)
+    // + 7 button pitches (menu, sidebar, PiP, minimize, maximize/restore, fullscreen,
+    // close) + one space-4 gap. Expressed as a sum so adding a button cannot silently
+    // start overlapping the title.
+    property <length> title-width: max(0px, root.width - 80px - 7 * 36px - Theme.space-4);
     // Trailing cluster: each control carries a slot measured from the right edge (-1 = hidden).
     // The shell assigns slots from the saved layout order, so reordering in the customizer
     // moves the real buttons rather than only the preview.
