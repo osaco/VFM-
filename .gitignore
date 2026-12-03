@@ -32,3 +32,9 @@ Thumbs.db
 
 # Vendored libVLC archive: fetched by CI and tools/package.ps1, not source
 /vendor/*.7z
+
+# Python caches and scratch profiles
+/scripts/__pycache__/
+*.bmp
+/testdata/*-profile/
+/work/
