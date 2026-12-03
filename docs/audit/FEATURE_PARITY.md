@@ -88,7 +88,7 @@ section boundaries at y=88/114/192/200/344/518/699/730/842/949), not inside `Pla
 | Minimize / maximize / restore | window chrome | **Implemented + verified** — measured at `w-90` (icon pitch 36) | — | — |
 | Fullscreen | — | **Implemented + verified** — measured at `w-54` | — | — |
 | Close | — | **Implemented + verified** — measured at `w-18` | — | — |
-| Title text | centred | **Implemented** — elided `filename` | — | — |
+| Title text | centred | **Implemented** — elided `filename`; its width is now derived from the button cluster (`width - 80px - 7*36px - space-4`) so it cannot overlap the buttons as the bar grows | — | — |
 | Drag / double-click-to-maximize | — | **Implemented** — `WindowMoveArea`, now shrunk to `width - 7*36` so the two new buttons are not drag targets | — | — |
 
 ### 3.2 Player window — right sidebar (`RightSidebar`)
@@ -198,8 +198,15 @@ All on this host, `target/debug` build, 1600×900 client (1280×720 logical, DPI
 | `Esc` after opening the menu | panel gone |
 | baseline (no clicks) | no panel of either shape |
 
-Screenshots (before/after and both open states, plus 2× crops of the top-right corner):
-`docs/audit/evidence/topbar-{before,after,menu-open,sidebar-open}.png` and `…-crop2x.png`.
+Screenshots (before/after, both open states, both closed states, plus 2× crops of the
+top-right corner): `docs/audit/evidence/topbar-before.png`,
+`topbar-after.png`, `topbar-sidebar-open.png`, `topbar-menu-open.png`,
+`topbar-closed-again.png`, `topbar-menu-escaped.png`, and `…-crop2x.png` for each.
+
+One regression was introduced and fixed during this work, recorded here because it is the
+kind of thing an audit should own: growing the cluster from five to seven buttons left
+`title-width` at `width - 276px`, which made the elided title overlap the buttons by 56 px.
+It is now computed from the pitch count.
 
 Fidelity after the change, same fixed policy as before
 ([FIGMA_FIDELITY.md](FIGMA_FIDELITY.md)): player chrome **0.346** (was 0.351 — the added
