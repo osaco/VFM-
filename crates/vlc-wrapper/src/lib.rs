@@ -232,13 +232,6 @@ impl Instance {
         })
     }
 
-    /// Current UI language as a libVLC option, used for libVLC's own OSD/messages.
-    pub fn set_language(&self, lang: &str) -> Result<(), VlcError> {
-        // Placeholder for Phase 2 i18n integration; language is chosen at instance creation.
-        let _ = lang;
-        Ok(())
-    }
-
     /// Open a stream by URL (`http://`, `rtsp://`, `dshow://`, `screen://`, …).
     ///
     /// `libvlc_media_new_path` would treat the same string as a local file name, so network
