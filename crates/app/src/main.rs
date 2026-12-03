@@ -125,6 +125,9 @@ struct Args {
     /// Open the control-bar customisation window at startup.
     #[arg(long)]
     customize: bool,
+    /// Raise a deliberate unhandled exception to prove dump capture works, then exit.
+    #[arg(long, hide = true)]
+    crash_test: bool,
     /// Source width in pixels (must match the media for the spike).
     #[arg(long, default_value_t = 1920)]
     width: u32,
@@ -359,6 +362,7 @@ impl LibNav {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     logging::init();
+    logging::stage("start");
     // Choose the renderer before any Slint type is touched. On machines without a working GL
     // driver the GPU backends pay a context-creation timeout for *every* window, which put the
     // first window 20-27 s out; the software renderer opens in under 2 s. An explicit
@@ -444,12 +448,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(e.into());
     }
     crash::set_dir(data_dir.clone());
-    logging::attach_file(&data_dir);
+    logging::attach_file(&logging::log_dir(&data_dir, args.data_dir.is_some()));
+    logging::stage("data-dir-ready");
+    if let Some(path) = logging::lifecycle_path() {
+        log::debug!("lifecycle staging to {}", path.display());
+    }
+    // Record unhandled exceptions with a full dump before anything can throw one. A
+    // failure here is a lost diagnostic, never a reason to refuse to start.
+    match vfm_platform::fatal::install_fatal_handler(&data_dir) {
+        Ok(dir) => log::debug!("fatal handler installed, dumps go to {}", dir.display()),
+        Err(e) => log::warn!("could not install the fatal handler: {e}"),
+    }
+    if args.crash_test {
+        // Proves the dump path end-to-end; see docs/testing.md.
+        logging::stage("crash-test-raising-fault");
+        log::warn!("--crash-test: raising an unhandled access violation on purpose");
+        vfm_platform::fatal::deliberate_crash();
+    }
     if let Some(path) = logging::log_path() {
         log::debug!("logging to {}", path.display());
     }
     let settings_path = data_dir.join("settings.toml");
     let settings = SettingsStore::with_file(settings_path.clone())?;
+    logging::stage("settings-loaded");
     if crash::diagnostics_enabled(settings.get().diagnostics) {
         log::error!(
             "VFM diagnostics on — crash log: {}",
@@ -471,6 +492,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // schema-migration pragmas for each. `Rc`, not `Arc`: `rusqlite::Connection` is neither
     // `Send` nor `Sync`, and every reader here is a Slint callback on the UI thread.
     let db = Rc::new(LibraryStore::open(&db_path)?);
+    logging::stage("db-open");
 
     if let Some(seconds) = args.engine_test {
         return engine_test(&args, &settings, &db, seconds, &data_dir);
@@ -507,6 +529,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("the video pipeline did not start".into());
     }
     let player = Arc::new(raw_player);
+    logging::stage("player-ready");
 
     // ---- A-B loop watcher ----
     // While both points are set, bounce the playhead back to A whenever it passes B. The
@@ -556,6 +579,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     let ui = PlayerWindow::new()?;
+    logging::stage("ui-created");
     // Honour the persisted theme and language instead of always booting dark/English.
     let startup_language = match args.language.as_deref() {
         Some("ar") => vfm_core::Language::Ar,
@@ -5047,7 +5071,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
     );
+    logging::stage("event-loop-start");
     slint::run_event_loop()?;
+    logging::stage("event-loop-end");
     {
         let window = ui.window();
         // Fullscreen geometry is the monitor, not the window the user will want next time.
@@ -5073,7 +5099,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         progress.update_watched();
         db.save_progress(&progress)?;
     }
+    logging::stage("progress-saved");
     player.stop();
+    logging::stage("shutdown-complete");
     Ok(())
 }
 

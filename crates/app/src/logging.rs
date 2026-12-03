@@ -26,6 +26,35 @@ static LOGGER: FileLogger = FileLogger {
     path: Mutex::new(None),
 };
 
+/// Directory that receives `lifecycle.log`.
+static STAGE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Record one lifecycle stage: appended to `<data dir>/lifecycle.log` and flushed at once,
+/// then mirrored into the normal log.
+///
+/// This bypasses the logger's mutex on purpose. When a process dies in an odd way the last
+/// thing we need is for the diagnostic to be stuck behind a lock held by the thread that
+/// died, so the file is opened directly and flushed per line.
+pub fn stage(name: &str) {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    if let Some(dir) = STAGE_DIR.get() {
+        let path = dir.join("lifecycle.log");
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{stamp} {name}");
+            let _ = file.flush();
+        }
+    }
+    log::info!("lifecycle: {name}");
+}
+
+/// Path of `lifecycle.log`, once the data directory is known.
+pub fn lifecycle_path() -> Option<PathBuf> {
+    STAGE_DIR.get().map(|dir| dir.join("lifecycle.log"))
+}
+
 impl Log for FileLogger {
     fn enabled(&self, metadata: &Metadata) -> bool {
         metadata.level() <= log::max_level()
@@ -80,12 +109,36 @@ pub fn init() {
     });
 }
 
-/// Mirror the log into `<dir>/vfm.log`. Call once the data directory exists.
+/// Directory for log files.
+///
+/// The default profile logs to `%APPDATA%\VFM\logs`, which is where a user looking for the
+/// log will search. An explicit `--data-dir` (tests, the close-safety harness, a portable
+/// install) keeps its logs inside that directory instead, so parallel runs never interleave
+/// into one file.
+pub fn log_dir(data_dir: &Path, explicit_profile: bool) -> PathBuf {
+    if explicit_profile {
+        return data_dir.join("logs");
+    }
+    match std::env::var_os("APPDATA") {
+        Some(appdata) if !appdata.is_empty() => PathBuf::from(appdata).join("VFM").join("logs"),
+        _ => data_dir.join("logs"),
+    }
+}
+
+/// Mirror the log into `<log dir>/vfm.log`. Call once the directory is known.
 ///
 /// A failure is reported on stderr and does not stop the app: a read-only install
 /// directory must not prevent playback.
-pub fn attach_file(dir: &Path) {
-    let path = dir.join("vfm.log");
+pub fn attach_file(log_dir: &Path) {
+    if let Err(error) = std::fs::create_dir_all(log_dir) {
+        eprintln!(
+            "VFM cannot create its log directory {}: {error}",
+            log_dir.display()
+        );
+        return;
+    }
+    let _ = STAGE_DIR.set(log_dir.to_path_buf());
+    let path = log_dir.join("vfm.log");
     match OpenOptions::new().create(true).append(true).open(&path) {
         Ok(file) => {
             *LOGGER.file.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);

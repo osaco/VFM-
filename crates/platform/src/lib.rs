@@ -4,6 +4,9 @@
 //! the Win32 API live here behind safe functions. Everything is `cfg(windows)`; other
 //! targets fall back to conservative defaults.
 
+#[cfg(windows)]
+pub mod fatal;
+
 /// A Win32/COM call failed in a way the caller has to surface to the user.
 ///
 /// The empty-result fallbacks are only for *legitimate* emptiness (no device, no
