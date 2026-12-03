@@ -698,7 +698,7 @@ export component PlayerWindow inherits Window {
 
             WindowMoveArea {
                 x: 0; y: 0;
-                width: parent.width - 5 * 36px;
+                width: parent.width - 7 * 36px;
                 height: 100%;
                 TouchArea {
                     width: 100%; height: 100%;
@@ -739,6 +739,31 @@ export component PlayerWindow inherits Window {
                 vertical-alignment: center;
             }
 
+            // App menu (the Figma `⋯`): opens the same menu the right-click handler builds,
+            // anchored under the button instead of at the pointer.
+            VfmIconButton {
+                x: root.mx(parent.width - 252px, 36px);
+                size: 36px; glyph-size: Theme.icon-size-sm; square: true; y: 2px;
+                icon: @image-url("../../../assets/icons/control/more.svg");
+                tooltip-text: Strings.s_action_more;
+                tooltip-flip: !Theme.rtl;
+                clicked => {
+                    root.context-x = max(Theme.space-2,
+                        root.width - Theme.menu-width - Theme.space-2);
+                    root.context-y = Theme.player-topbar-height + Theme.space-2;
+                    root.context-menu-show = true;
+                    root.pin-chrome();
+                }
+            }
+            // Sidebar toggle: same state as Ctrl+E, but discoverable on the bar.
+            VfmIconButton {
+                x: root.mx(parent.width - 216px, 36px);
+                size: 36px; glyph-size: Theme.icon-size-sm; square: true; y: 2px;
+                icon: @image-url("../../../assets/icons/control/sidebar.svg");
+                tooltip-text: Strings.s_action_toggle_sidebar;
+                tooltip-flip: !Theme.rtl;
+                clicked => { root.toggle-sidebar(); }
+            }
             VfmIconButton {
                 x: root.mx(parent.width - 180px, 36px);
                 size: 36px; glyph-size: Theme.icon-size-sm; square: true; y: 2px;
