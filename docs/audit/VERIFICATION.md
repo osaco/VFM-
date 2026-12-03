@@ -19,10 +19,10 @@ Rust with `path_key()` / `path_is_under()`: `/` separators, verbatim prefix stri
 
 ```text
 $ cargo test -p vfm-core entries_in_folder
-test store::tests::entries_in_folder_matches_whole_segments            ... ok
-test store::tests::entries_in_folder_treats_like_wildcards_literally    ... ok
-test store::tests::entries_in_folder_handles_arabic_and_accented_names  ... ok
-test result: ok. 3 passed
+test store::tests::entries_in_folder_handles_arabic_and_accented_names ... ok
+test store::tests::entries_in_folder_treats_like_wildcards_literally ... ok
+test store::tests::entries_in_folder_matches_whole_segments ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 210 filtered out
 ```
 
 The Arabic/accented test is the specific one asked for; it asserts:
