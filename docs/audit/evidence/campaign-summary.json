@@ -1,0 +1,163 @@
+{
+  "campaign-800": {
+    "summary": {
+      "playing": {
+        "runs": 200,
+        "ok": 200,
+        "failed": 0,
+        "failure_rate": 0.0,
+        "failures": {}
+      },
+      "paused": {
+        "runs": 200,
+        "ok": 200,
+        "failed": 0,
+        "failure_rate": 0.0,
+        "failures": {}
+      },
+      "ended": {
+        "runs": 200,
+        "ok": 197,
+        "failed": 3,
+        "failure_rate": 0.015,
+        "failures": {
+          "harness-kill:close-timeout": 3
+        }
+      },
+      "mid-drop": {
+        "runs": 200,
+        "ok": 200,
+        "failed": 0,
+        "failure_rate": 0.0,
+        "failures": {}
+      }
+    },
+    "failures": [
+      {
+        "scenario": "ended",
+        "outcome": "harness-kill",
+        "exit_code": 1,
+        "killed_by": "close-timeout",
+        "elapsed_s": 46.0,
+        "lifecycle_tail": [
+          "1796324615477 player-ready",
+          "1796324615841 ui-created",
+          "1796324616055 event-loop-start"
+        ],
+        "data_dir": "D:\\vfm-tmp\\vfm-close-ended-j9ww3e7i",
+        "run": 8
+      },
+      {
+        "scenario": "ended",
+        "outcome": "harness-kill",
+        "exit_code": 1,
+        "killed_by": "close-timeout",
+        "elapsed_s": 45.8,
+        "lifecycle_tail": [
+          "1796324626736 player-ready",
+          "1796324627036 ui-created",
+          "1796324627238 event-loop-start"
+        ],
+        "data_dir": "D:\\vfm-tmp\\vfm-close-ended-qelucwdo",
+        "run": 12
+      },
+      {
+        "scenario": "ended",
+        "outcome": "harness-kill",
+        "exit_code": 1,
+        "killed_by": "close-timeout",
+        "elapsed_s": 46.1,
+        "lifecycle_tail": [
+          "1796324784307 player-ready",
+          "1796324784622 ui-created",
+          "1796324784888 event-loop-start"
+        ],
+        "data_dir": "D:\\vfm-tmp\\vfm-close-ended-6n5206c4",
+        "run": 68
+      }
+    ]
+  },
+  "ended-200-rerun": {
+    "summary": {
+      "ended": {
+        "runs": 200,
+        "ok": 200,
+        "failed": 0,
+        "failure_rate": 0.0,
+        "failures": {}
+      }
+    }
+  },
+  "ended-300": {
+    "summary": {
+      "ended": {
+        "runs": 300,
+        "ok": 300,
+        "failed": 0,
+        "failure_rate": 0.0,
+        "failures": {}
+      }
+    }
+  },
+  "ssim": {
+    "screens": [
+      {
+        "id": "player",
+        "label": "Player (chrome only)",
+        "ssim": 0.3517,
+        "scored_fraction": 0.087,
+        "frame": [
+          1920,
+          1080
+        ],
+        "capture": {
+          "captured_size": [
+            1920,
+            1080
+          ],
+          "dpi_scale": 1.25,
+          "mode": "fullscreen-client",
+          "downscale_factor": 1.0
+        },
+        "reference": "design/Player.png",
+        "shot": "docs\\audit\\shots\\player.png"
+      },
+      {
+        "id": "settings-general",
+        "label": "Settings - General",
+        "ssim": 0.6413,
+        "scored_fraction": 1.0,
+        "frame": [
+          1078,
+          895
+        ],
+        "capture": {
+          "captured_size": [
+            1348,
+            1080
+          ],
+          "dpi_scale": 1.25,
+          "mode": "clamped-to-screen",
+          "downscale_factor": 0.7997
+        },
+        "reference": "design/Settings - global.png",
+        "shot": "docs\\audit\\shots\\settings-general.png"
+      }
+    ],
+    "floor": [
+      {
+        "id": "unrelated-app-screens",
+        "label": "two unrelated app screens",
+        "ssim": 0.3211,
+        "scored_fraction": 1.0
+      },
+      {
+        "id": "unrelated-references",
+        "label": "two unrelated Figma exports",
+        "ssim": 0.5365,
+        "scored_fraction": 1.0
+      }
+    ],
+    "policy": "2026-12-03.1"
+  }
+}

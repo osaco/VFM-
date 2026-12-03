@@ -4,17 +4,19 @@ This machine has **two nearly-full fixed volumes** and no spare one, so "move it
 full drive" is a moving target. The rule used here is: build output and temp files live on
 whichever volume currently has room, measured before moving — never assumed.
 
-Measured at the time of writing (`Get-PSDrive C,D`):
+Measured while making the decision (`Get-PSDrive C,D`), then re-measured afterwards:
 
-| volume | capacity | free before | free after |
+| volume | capacity | free before | free after the move |
 |---|---|---|---|
-| C: | 258 GB | 8.3 GB | **1.5 GB** |
-| D: (project drive) | 195 GB | 4.5 GB | **12.6 GB** |
+| C: | 258 GB | 8.3 GB | 7.6 GB |
+| D: (project drive) | 195 GB | 4.5 GB | 10.7 GB |
 
-Why it flipped: the project drive was the full one (4.5 GB free) *because* 11.3 GB of stale
-build output sat in `D:\…\target`. Deleting that made D: the roomy volume and left C: as the
-full one. Artifacts therefore live on **D:** — the volume with room — and not on C:, which is
-now the drive that must not be filled.
+Why the decision is what it is: the project drive was the full one (4.5 GB free) *because*
+11.3 GB of stale build output sat in it. Deleting that made D: the roomy volume. An initial
+attempt to park artifacts on C: ran C: down to 0.01 GB and failed the linker with
+`no space on device`; that attempt was reversed and the numbers above are the result. Both
+volumes now have room, and artifacts stay on **D:** because that is where the repository and
+the free space are.
 
 ## Current settings
 
