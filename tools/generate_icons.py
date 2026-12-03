@@ -42,6 +42,11 @@ SHAPES: dict[str, list[tuple[str, str, int]]] = {
         ("stroke", "M12 8.5 A3.5 3.5 0 1 0 12 15.5 A3.5 3.5 0 1 0 12 8.5", 0),
         ("stroke", "M12 2.5 V5 M12 19 V21.5 M2.5 12 H5 M19 12 H21.5 M5.3 5.3 L7 7 M17 17 L18.7 18.7 M18.7 5.3 L17 7 M7 17 L5.3 18.7", 1),
     ],
+    # Panel outline with a divider: the top-bar control that shows/hides the sidebar.
+    "sidebar": [
+        ("stroke", "M3 5 H21 V19 H3 Z", 0),
+        ("stroke", "M9 5 V19", 0),
+    ],
     "queue": [
         ("stroke", "M4 6 H14 M4 11 H14 M4 16 H10", 0),
         ("fill", "M15 14 L21 18 L15 22 Z", 1),

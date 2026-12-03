@@ -74,6 +74,7 @@ pub fn apply_gallery(ui: &GalleryWindow, language: Language) {
     strings.set_s_action_video(i18n::translate(language, "action.video").into());
     strings.set_s_action_fullscreen(i18n::translate(language, "action.fullscreen").into());
     strings.set_s_action_more(i18n::translate(language, "action.more").into());
+    strings.set_s_action_toggle_sidebar(i18n::translate(language, "action.toggle-sidebar").into());
     strings.set_s_action_close(i18n::translate(language, "action.close").into());
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
@@ -1024,6 +1025,7 @@ pub fn apply_player(ui: &PlayerWindow, language: Language) {
     strings.set_s_action_video(i18n::translate(language, "action.video").into());
     strings.set_s_action_fullscreen(i18n::translate(language, "action.fullscreen").into());
     strings.set_s_action_more(i18n::translate(language, "action.more").into());
+    strings.set_s_action_toggle_sidebar(i18n::translate(language, "action.toggle-sidebar").into());
     strings.set_s_action_close(i18n::translate(language, "action.close").into());
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
@@ -1974,6 +1976,7 @@ pub fn apply_pip(ui: &PipWindow, language: Language) {
     strings.set_s_action_video(i18n::translate(language, "action.video").into());
     strings.set_s_action_fullscreen(i18n::translate(language, "action.fullscreen").into());
     strings.set_s_action_more(i18n::translate(language, "action.more").into());
+    strings.set_s_action_toggle_sidebar(i18n::translate(language, "action.toggle-sidebar").into());
     strings.set_s_action_close(i18n::translate(language, "action.close").into());
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
@@ -2924,6 +2927,7 @@ pub fn apply_library(ui: &LibraryWindow, language: Language) {
     strings.set_s_action_video(i18n::translate(language, "action.video").into());
     strings.set_s_action_fullscreen(i18n::translate(language, "action.fullscreen").into());
     strings.set_s_action_more(i18n::translate(language, "action.more").into());
+    strings.set_s_action_toggle_sidebar(i18n::translate(language, "action.toggle-sidebar").into());
     strings.set_s_action_close(i18n::translate(language, "action.close").into());
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
@@ -3874,6 +3878,7 @@ pub fn apply_settings(ui: &SettingsWindow, language: Language) {
     strings.set_s_action_video(i18n::translate(language, "action.video").into());
     strings.set_s_action_fullscreen(i18n::translate(language, "action.fullscreen").into());
     strings.set_s_action_more(i18n::translate(language, "action.more").into());
+    strings.set_s_action_toggle_sidebar(i18n::translate(language, "action.toggle-sidebar").into());
     strings.set_s_action_close(i18n::translate(language, "action.close").into());
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
@@ -4824,6 +4829,7 @@ pub fn apply_onboarding(ui: &OnboardingWindow, language: Language) {
     strings.set_s_action_video(i18n::translate(language, "action.video").into());
     strings.set_s_action_fullscreen(i18n::translate(language, "action.fullscreen").into());
     strings.set_s_action_more(i18n::translate(language, "action.more").into());
+    strings.set_s_action_toggle_sidebar(i18n::translate(language, "action.toggle-sidebar").into());
     strings.set_s_action_close(i18n::translate(language, "action.close").into());
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
@@ -5774,6 +5780,7 @@ pub fn apply_open(ui: &OpenMediaWindow, language: Language) {
     strings.set_s_action_video(i18n::translate(language, "action.video").into());
     strings.set_s_action_fullscreen(i18n::translate(language, "action.fullscreen").into());
     strings.set_s_action_more(i18n::translate(language, "action.more").into());
+    strings.set_s_action_toggle_sidebar(i18n::translate(language, "action.toggle-sidebar").into());
     strings.set_s_action_close(i18n::translate(language, "action.close").into());
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
@@ -6724,6 +6731,7 @@ pub fn apply_customize(ui: &CustomizeWindow, language: Language) {
     strings.set_s_action_video(i18n::translate(language, "action.video").into());
     strings.set_s_action_fullscreen(i18n::translate(language, "action.fullscreen").into());
     strings.set_s_action_more(i18n::translate(language, "action.more").into());
+    strings.set_s_action_toggle_sidebar(i18n::translate(language, "action.toggle-sidebar").into());
     strings.set_s_action_close(i18n::translate(language, "action.close").into());
     strings.set_s_action_cancel(i18n::translate(language, "action.cancel").into());
     strings.set_s_action_ok(i18n::translate(language, "action.ok").into());
