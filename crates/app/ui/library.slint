@@ -176,21 +176,13 @@ export component QueuePanel inherits Rectangle {
     }
 }
 
-// ---------------------------------------------------------------------------
-// LibraryWindow — full-screen library with mini player.
-// ---------------------------------------------------------------------------
-export component LibraryWindow inherits Window {
-    min-width: 800px;
-    min-height: 450px;
-    preferred-width: 1280px;
-    preferred-height: 720px;
-    no-frame: true;
-    title: Strings.s_library_title;
-    // Opens with the shortcut router focused; a focused row still sees its own keys first.
-    forward-focus: keys;
-    icon: @image-url("../../../assets/branding/vfm-256.png");
-    background: Theme.bg-base;
 
+// ---------------------------------------------------------------------------
+// LibraryPanel - browser body: left sidebar, toolbar, list/grid and empty state.
+// It has no window chrome, drop handling or mini player, so LibraryWindow hosts it
+// today and the player can host it later with the same state and callbacks.
+// ---------------------------------------------------------------------------
+export component LibraryPanel inherits Rectangle {
     in-out property <[MediaRow]> rows;
     in-out property <[string]> sidebar-items: [
         Strings.s_library_home, Strings.s_library_videos, Strings.s_library_music,
@@ -204,10 +196,6 @@ export component LibraryWindow inherits Window {
     in-out property <string> breadcrumb: Strings.s_library_home;
     in-out property <string> search-text;
     in-out property <bool> scanning: false;
-    // Drop overlay is bound to Slint's live drag state; the wording comes from the tested
-    // drop classifier so the hint always matches what the drop will actually do.
-    out property <bool> drag-hover <=> dropper.has-drag;
-    in-out property <string> drop-hint;
     in-out property <bool> show-network-form: false;
     in-out property <int> input-mode: 0; // 0 none, 1 folder, 2 file, 3 stream
     in-out property <string> network-url;
@@ -219,43 +207,18 @@ export component LibraryWindow inherits Window {
     in property <bool> can-go-back: false;
     in property <bool> can-go-forward: false;
 
-    // Mini player state
-    in-out property <string> now-playing;
-    in-out property <bool> playing: false;
-    in-out property <float> seek-position: 0;
-    in-out property <string> elapsed: "0:00";
-    in-out property <string> duration: "0:00";
-
     callback open-row(int);
     callback add-to-queue(int);
-    callback play-all();
     callback back();
     callback forward();
     callback sidebar-clicked(int);
     callback sort-changed(int);
     callback view-changed(int);
-    callback search-changed(string);
     callback add-folder();
     callback add-file();
     callback submit-path(string);
-    callback open-stream(string);
-    callback toggle-play();
-    callback seek-changed(float);
-    callback open-player();
-    callback close-library();
-    callback minimize();
-    callback toggle-maximize();
     callback pin-row(int);
-    // Dropping a file or folder anywhere on the library imports and plays it, so the default
-    // screen (the library) accepts drops exactly like the player does.
-    pure callback accepts-drop(data-transfer) -> bool;
-    callback drop-hovered(data-transfer);
-    callback files-dropped(data-transfer);
 
-    // Same shortcut router the player uses, so bindings are not dead while browsing.
-    // Returns true when a binding handled the key.
-    // Same router and same `repeat` rule as the player window.
-    callback hotkey(string, bool, bool, bool, bool) -> bool;
     // Set by the `Search` binding to move the caret into the library search field.
     in-out property <bool> focus-search: false;
     out property <bool> search-focused <=> search-field.field-focused;
@@ -264,11 +227,7 @@ export component LibraryWindow inherits Window {
     property <length> toolbar-sort-width: root.narrow-toolbar ? 120px : 160px;
     property <length> toolbar-search-width: root.narrow-toolbar ? 120px : 220px;
 
-    function mx(x: length, w: length) -> length {
-        return Theme.rtl ? root.width - x - w : x;
-    }
-
-    // A shortcut raised `focus-search`; take the window focus first so the caret can reach
+    // A shortcut raised `focus-search`; take the panel focus first so the caret can reach
     // the field even when nothing in the library was focused yet.
     changed focus-search => {
         if root.focus-search {
@@ -277,99 +236,8 @@ export component LibraryWindow inherits Window {
         }
     }
 
-    // Wraps the whole window so a key no focused item handled bubbles here and reaches
-    // the shared shortcut router. Without this the bindings were dead while the library
-    // had focus, because a sibling FocusScope never sees another item's key events.
     keys := FocusScope {
         width: 100%; height: 100%;
-        key-pressed(event) => {
-            if root.hotkey(event.text, event.modifiers.control,
-                           event.modifiers.shift, event.modifiers.alt, event.repeat) {
-                return accept;
-            }
-            reject
-        }
-
-
-        dropper := DropArea {
-            width: 100%; height: 100%;
-            can-drop(event) => {
-                root.drop-hovered(event.data);
-                root.accepts-drop(event.data) ? DragAction.copy : DragAction.none
-            }
-            dropped(event) => {
-                root.files-dropped(event.data);
-                return event.proposed-action;
-            }
-        }
-
-        // ---- custom title bar (matches the player; no native white border at the bottom) ----
-        Rectangle {
-            x: 0; y: 0; width: 100%; height: Theme.player-topbar-height;
-            background: Theme.bg-elevated;
-            z: 5;
-            WindowMoveArea {
-                x: root.mx(0px, parent.width - 3 * 36px); y: 0;
-                width: parent.width - 3 * 36px;
-                height: 100%;
-                TouchArea {
-                    width: 100%; height: 100%;
-                    double-clicked => { root.toggle-maximize(); }
-                }
-            }
-            Rectangle {
-                x: root.mx(Theme.space-4, 22px); y: (parent.height - 22px) / 2;
-                width: 22px; height: 22px;
-                border-radius: Theme.radius-sm;
-                background: Theme.accent;
-                Text {
-                    text: Strings.s_app_short;
-                    color: Theme.text-on-accent;
-                    font-family: Theme.font;
-                    font-size: 9px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-            Text {
-                x: root.mx(56px, parent.width - 160px); width: parent.width - 160px; height: 100%;
-                text: Strings.s_library_title;
-                color: Theme.text-primary;
-                font-family: Theme.font;
-                font-size: Theme.text-3;
-                font-weight: 600;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-alignment: Theme.rtl ? right : left;
-            }
-            VfmIconButton {
-                x: root.mx(parent.width - 108px, 36px); y: 0;
-                size: 36px; glyph-size: Theme.icon-size-sm; square: true;
-                icon: @image-url("../../../assets/icons/control/minimize.svg");
-                tooltip-text: Strings.s_action_minimize;
-                tooltip-flip: !Theme.rtl;
-                clicked => { root.minimize(); }
-            }
-            VfmIconButton {
-                x: root.mx(parent.width - 72px, 36px); y: 0;
-                size: 36px; glyph-size: Theme.icon-size-sm; square: true;
-                icon: root.maximized
-                    ? @image-url("../../../assets/icons/control/restore.svg")
-                    : @image-url("../../../assets/icons/control/maximize.svg");
-                tooltip-text: root.maximized ? Strings.s_action_restore : Strings.s_action_maximize;
-                tooltip-flip: !Theme.rtl;
-                clicked => { root.toggle-maximize(); }
-            }
-            VfmIconButton {
-                x: root.mx(parent.width - 36px, 36px); y: 0;
-                size: 36px; glyph-size: Theme.icon-size-sm; square: true;
-                icon: @image-url("../../../assets/icons/control/close.svg");
-                tooltip-text: Strings.s_action_close;
-                tooltip-flip: !Theme.rtl;
-                clicked => { root.close-library(); }
-            }
-        }
 
         // ---- left sidebar ----
         Rectangle {
@@ -726,6 +594,203 @@ export component LibraryWindow inherits Window {
                     }
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// LibraryWindow — full-screen library with mini player.
+// ---------------------------------------------------------------------------
+export component LibraryWindow inherits Window {
+    min-width: 800px;
+    min-height: 450px;
+    preferred-width: 1280px;
+    preferred-height: 720px;
+    no-frame: true;
+    title: Strings.s_library_title;
+    // Opens with the shortcut router focused; a focused row still sees its own keys first.
+    forward-focus: keys;
+    icon: @image-url("../../../assets/branding/vfm-256.png");
+    background: Theme.bg-base;
+
+    // Browser state is owned by LibraryPanel; these forward to it so the window API is unchanged.
+    in-out property <[MediaRow]> rows <=> panel.rows;
+    in-out property <[string]> sidebar-items <=> panel.sidebar-items;
+    in-out property <[string]> sort-options <=> panel.sort-options;
+    in-out property <string> section <=> panel.section;
+    in-out property <string> breadcrumb <=> panel.breadcrumb;
+    in-out property <string> search-text <=> panel.search-text;
+    in-out property <bool> scanning <=> panel.scanning;
+    // Drop overlay is bound to Slint's live drag state; the wording comes from the tested
+    // drop classifier so the hint always matches what the drop will actually do.
+    out property <bool> drag-hover <=> dropper.has-drag;
+    in-out property <string> drop-hint;
+    in-out property <bool> show-network-form <=> panel.show-network-form;
+    in-out property <int> input-mode <=> panel.input-mode;
+    in-out property <string> network-url <=> panel.network-url;
+    in-out property <int> view-mode <=> panel.view-mode;
+    in-out property <int> selected-index <=> panel.selected-index;
+    in-out property <int> sidebar-index <=> panel.sidebar-index;
+    in property <bool> can-go-back: false;
+    in property <bool> can-go-forward: false;
+
+
+    // Mini player state
+    in-out property <string> now-playing;
+    in-out property <bool> playing: false;
+    in-out property <float> seek-position: 0;
+    in-out property <string> elapsed: "0:00";
+    in-out property <string> duration: "0:00";
+
+    callback open-row(int);
+    callback add-to-queue(int);
+    callback play-all();
+    callback back();
+    callback forward();
+    callback sidebar-clicked(int);
+    callback sort-changed(int);
+    callback view-changed(int);
+    callback search-changed(string);
+    callback add-folder();
+    callback add-file();
+    callback submit-path(string);
+    callback open-stream(string);
+    callback toggle-play();
+    callback seek-changed(float);
+    callback open-player();
+    callback close-library();
+    callback minimize();
+    callback toggle-maximize();
+    callback pin-row(int);
+    // Dropping a file or folder anywhere on the library imports and plays it, so the default
+    // screen (the library) accepts drops exactly like the player does.
+    pure callback accepts-drop(data-transfer) -> bool;
+    callback drop-hovered(data-transfer);
+    callback files-dropped(data-transfer);
+
+    // Same shortcut router the player uses, so bindings are not dead while browsing.
+    // Returns true when a binding handled the key.
+    // Same router and same `repeat` rule as the player window.
+    callback hotkey(string, bool, bool, bool, bool) -> bool;
+
+    // Set by the `Search` binding to move the caret into the library search field.
+    in-out property <bool> focus-search <=> panel.focus-search;
+    out property <bool> search-focused: panel.search-focused;
+
+
+    function mx(x: length, w: length) -> length {
+        return Theme.rtl ? root.width - x - w : x;
+    }
+
+    // Wraps the whole window so a key no focused item handled bubbles here and reaches
+    // the shared shortcut router. Without this the bindings were dead while the library
+    // had focus, because a sibling FocusScope never sees another item's key events.
+    keys := FocusScope {
+        width: 100%; height: 100%;
+        key-pressed(event) => {
+            if root.hotkey(event.text, event.modifiers.control,
+                           event.modifiers.shift, event.modifiers.alt, event.repeat) {
+                return accept;
+            }
+            reject
+        }
+
+        dropper := DropArea {
+            width: 100%; height: 100%;
+            can-drop(event) => {
+                root.drop-hovered(event.data);
+                root.accepts-drop(event.data) ? DragAction.copy : DragAction.none
+            }
+            dropped(event) => {
+                root.files-dropped(event.data);
+                return event.proposed-action;
+            }
+        }
+
+        // Browser body (sidebar, toolbar, list/grid). State and callbacks are forwarded to it.
+        panel := LibraryPanel {
+            width: 100%; height: 100%;
+            can-go-back: root.can-go-back;
+            can-go-forward: root.can-go-forward;
+            open-row(i) => { root.open-row(i); }
+            add-to-queue(i) => { root.add-to-queue(i); }
+            back => { root.back(); }
+            forward => { root.forward(); }
+            sidebar-clicked(i) => { root.sidebar-clicked(i); }
+            sort-changed(i) => { root.sort-changed(i); }
+            view-changed(i) => { root.view-changed(i); }
+            add-folder => { root.add-folder(); }
+            add-file => { root.add-file(); }
+            submit-path(s) => { root.submit-path(s); }
+            pin-row(i) => { root.pin-row(i); }
+        }
+
+        // ---- custom title bar (matches the player; no native white border at the bottom) ----
+        Rectangle {
+            x: 0; y: 0; width: 100%; height: Theme.player-topbar-height;
+            background: Theme.bg-elevated;
+            z: 5;
+            WindowMoveArea {
+                x: root.mx(0px, parent.width - 3 * 36px); y: 0;
+                width: parent.width - 3 * 36px;
+                height: 100%;
+                TouchArea {
+                    width: 100%; height: 100%;
+                    double-clicked => { root.toggle-maximize(); }
+                }
+            }
+            Rectangle {
+                x: root.mx(Theme.space-4, 22px); y: (parent.height - 22px) / 2;
+                width: 22px; height: 22px;
+                border-radius: Theme.radius-sm;
+                background: Theme.accent;
+                Text {
+                    text: Strings.s_app_short;
+                    color: Theme.text-on-accent;
+                    font-family: Theme.font;
+                    font-size: 9px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                x: root.mx(56px, parent.width - 160px); width: parent.width - 160px; height: 100%;
+                text: Strings.s_library_title;
+                color: Theme.text-primary;
+                font-family: Theme.font;
+                font-size: Theme.text-3;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-alignment: Theme.rtl ? right : left;
+            }
+            VfmIconButton {
+                x: root.mx(parent.width - 108px, 36px); y: 0;
+                size: 36px; glyph-size: Theme.icon-size-sm; square: true;
+                icon: @image-url("../../../assets/icons/control/minimize.svg");
+                tooltip-text: Strings.s_action_minimize;
+                tooltip-flip: !Theme.rtl;
+                clicked => { root.minimize(); }
+            }
+            VfmIconButton {
+                x: root.mx(parent.width - 72px, 36px); y: 0;
+                size: 36px; glyph-size: Theme.icon-size-sm; square: true;
+                icon: root.maximized
+                    ? @image-url("../../../assets/icons/control/restore.svg")
+                    : @image-url("../../../assets/icons/control/maximize.svg");
+                tooltip-text: root.maximized ? Strings.s_action_restore : Strings.s_action_maximize;
+                tooltip-flip: !Theme.rtl;
+                clicked => { root.toggle-maximize(); }
+            }
+            VfmIconButton {
+                x: root.mx(parent.width - 36px, 36px); y: 0;
+                size: 36px; glyph-size: Theme.icon-size-sm; square: true;
+                icon: @image-url("../../../assets/icons/control/close.svg");
+                tooltip-text: Strings.s_action_close;
+                tooltip-flip: !Theme.rtl;
+                clicked => { root.close-library(); }
+            }
+        }
 
         // ---- mini player strip ----
         Rectangle {
@@ -809,8 +874,7 @@ export component LibraryWindow inherits Window {
             }
         }
     }
-    }
+}
 
     // The window opens with the router holding focus, so bindings work before the user
     // clicks anything; a focused row still gets its own keys first.
-
