@@ -1,0 +1,20 @@
+{
+  "player": {
+    "captured_size": [
+      1920,
+      1080
+    ],
+    "dpi_scale": 1.25,
+    "mode": "fullscreen-client",
+    "downscale_factor": 1.0
+  },
+  "settings-general": {
+    "captured_size": [
+      1348,
+      1080
+    ],
+    "dpi_scale": 1.25,
+    "mode": "clamped-to-screen",
+    "downscale_factor": 0.7997
+  }
+}

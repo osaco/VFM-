@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "description": "One fixed comparison policy per screen: declared logical frame size, declared masks, declared negatives. Shared by every VFM checkout so scores are comparable.",
+  "policy": {
+    "version": "2026-12-03.1",
+    "viewport": "App window is set to the declared logical frame size, captured at the host DPI factor and downscaled by exactly that factor, so the layout is rendered at the frame's logical size and the final image is frame-sized.",
+    "masking": "Rectangles are excluded on BOTH images (reference and capture) before scoring. No per-image masks.",
+    "colour": "sRGB to Rec.601 luma, grayscale.",
+    "ssim": "Wang et al. 2004: uniform 11x11 window, C1=(0.01*255)^2, C2=(0.03*255)^2, mean over unmasked pixels.",
+    "resampling": "Forbidden except the declared DPI downscale. A size mismatch is a hard failure, never a silent resize.",
+    "scale_derivation": "reference_px / frame_logical_px must be a whole number; it is declared per screen, not guessed."
+  },
+  "screens": [
+    {
+      "id": "player",
+      "label": "Player (chrome only)",
+      "reference": "design/Player.png",
+      "reference_scale": 4,
+      "frame": [1920, 1080],
+      "capture": {
+        "args": ["--fullscreen"],
+        "media": "testdata/1080p60.mp4",
+        "settle_ms": 3500,
+        "fullscreen": true
+      },
+      "masks": [[0, 40, 1920, 986]],
+      "mask_reason": "the media stage shows real footage in the app and a design mock in Figma; only chrome is comparable"
+    },
+    {
+      "id": "settings-general",
+      "label": "Settings - General",
+      "reference": "design/Settings - global.png",
+      "reference_scale": 3,
+      "frame": [1078, 895],
+      "capture": {
+        "args": ["--settings"],
+        "media": null,
+        "settle_ms": 2500
+      },
+      "masks": [],
+      "mask_reason": "whole window is chrome"
+    }
+  ],
+  "negatives": [
+    {
+      "id": "unrelated-app-screens",
+      "label": "two unrelated app screens",
+      "a": {"screen": "player", "source": "capture"},
+      "b": {"path": "docs/compare/phase-11-library-dark-en.png"}
+    },
+    {
+      "id": "unrelated-references",
+      "label": "two unrelated Figma exports",
+      "a": {"screen": "player", "source": "reference"},
+      "b": {"path": "design/Settings - global.png"}
+    }
+  ],
+  "unpaired": [
+    {"path": "design/Subtitles.png", "why": "1600x3784 portrait sidebar sheet; the app sidebar is 16:9"},
+    {"path": "design/right-click menu.png", "why": "584x1366 menu fragment, not a screen"},
+    {"path": "design/Property 1=expanded*.png", "why": "sidebar states with no state-by-state capture"},
+    {"path": "design/Player-1..4.png", "why": "player variants; only the composite Player.png is mapped"},
+    {"path": "design/Frame 151*.png", "why": "124x161 component snippet"},
+    {"path": "design/Frame 159*.png", "why": "64x64 component snippet"},
+    {"path": "design/name=disc,ui*.png", "why": "24x24 component snippet"}
+  ]
+}
