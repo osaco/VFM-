@@ -525,7 +525,11 @@ pub fn snapshot_temp_path(dir: &Path) -> PathBuf {
 }
 
 /// A shared settings value with subscriber notifications.
-type Subscriber = Box<dyn Fn(&Settings) + Send + Sync>;
+///
+/// `Arc`, not `Box`, so a notification can clone the list and release the lock before
+/// running the listeners: a listener is allowed to call back into the store (subscribe,
+/// read, update), and `std::sync::Mutex` is not re-entrant.
+type Subscriber = Arc<dyn Fn(&Settings) + Send + Sync>;
 
 pub struct SettingsStore {
     inner: Arc<Mutex<Settings>>,
@@ -605,8 +609,15 @@ impl SettingsStore {
             guard.clamp();
             guard.clone()
         };
-        let subs = self.subscribers.lock().expect("subscribers poisoned");
-        for sub in subs.iter() {
+        // Clone the subscriber list and drop the lock before calling anyone: a listener
+        // that subscribes, reads or updates the store would otherwise deadlock on the
+        // non-re-entrant mutex.
+        let subs: Vec<Subscriber> = self
+            .subscribers
+            .lock()
+            .expect("subscribers poisoned")
+            .clone();
+        for sub in subs {
             sub(&changed);
         }
     }
@@ -615,7 +626,7 @@ impl SettingsStore {
         self.subscribers
             .lock()
             .expect("subscribers poisoned")
-            .push(Box::new(f));
+            .push(Arc::new(f));
     }
 
     pub fn flush(&self) -> Result<(), SettingsError> {
@@ -691,6 +702,29 @@ mod tests {
         store.update(|s| s.volume = 55).unwrap();
         assert_eq!(*seen.lock().unwrap(), 1);
         assert_eq!(store.get().volume, 55);
+    }
+
+    #[test]
+    fn a_reentrant_subscriber_does_not_deadlock() {
+        let store = SettingsStore::new();
+        let nested = store.clone();
+        // A listener that registers another listener: with the subscriber lock still held
+        // during notification this blocks forever.
+        store.subscribe(move |_| {
+            nested.clone().subscribe(|_| {});
+        });
+
+        let worker = store.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            worker.update(|s| s.volume = 42).ok();
+            let _ = tx.send(());
+        });
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok(),
+            "update deadlocked under a re-entrant subscriber"
+        );
+        assert_eq!(store.get().volume, 42);
     }
 
     #[test]
