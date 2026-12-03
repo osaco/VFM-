@@ -290,3 +290,25 @@ fullscreen captures are committed as `docs/compare/phase-11-fullscreen-*.png`.
 * Phase 3 added full-screen Figma comparisons in `docs/compare/` (`phase-3-vs-figma.png`, `phase-3-strip-vs-figma.png`).
 * The supplied app icon (`assets/branding/vfm.ico`) is a traffic cone with a smiley; that conflicts with the project's "no VLC cone branding" rule and needs a product decision.
 * The `.exe` file icon is not embedded (no `rc.exe` on this toolchain); the runtime window/taskbar icon is set from `Window.icon`.
+
+## Close safety (automated)
+
+`tools/close_stress.py` launches the app, drives it into a state, and closes the window with
+`WM_CLOSE` - the same message the title-bar X sends - counting a run as a crash when the
+process exits non-zero, writes `crash.log`, or logs a panic.
+
+| scenario | what the close races |
+|---|---|
+| `playing` | libVLC vout + presenter thread while a frame is being copied |
+| `paused` | a stopped-but-live vout |
+| `finished` | EndReached handling (auto-advance, progress save) |
+| `mid-drop` | `WM_DROPFILES` posted, then the window closed immediately (off-thread folder scan) |
+
+Result (2026-12-03, `target/debug/VFM.exe`, 10 runs per scenario): **38/40 clean**.
+Two runs (`playing` #9, `finished` #9) exited with `0xFFFFFFFF` but produced **no**
+`crash.log`, **no** panic in `vfm.log`, and **no** Windows Error Reporting event naming
+VFM. A re-run of those two scenarios was **20/20 clean** (60 launches in total). The exit
+is therefore unexplained and not reproduced; a possible external cause (security software
+terminating a freshly built unsigned binary) is unverified. Re-run before a release and
+treat a recurrence with a WER dump as the trigger for the `SetWindowSubclass` +
+`catch_unwind` teardown rework.
