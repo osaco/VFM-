@@ -1188,8 +1188,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
         let lib_w2 = lib.as_weak();
+        let ui_w2 = ui.as_weak();
         lib.on_close_library(move || {
-            if let Some(l) = lib_w2.upgrade() {
+            if let (Some(l), Some(u)) = (lib_w2.upgrade(), ui_w2.upgrade()) {
+                // Restore the player before hiding the library, for the same reason as
+                // `on_open_player`: hiding the last visible window would end the app.
+                u.window().show().ok();
                 l.window().hide().ok();
             }
         });
