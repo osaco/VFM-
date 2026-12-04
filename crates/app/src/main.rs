@@ -1180,8 +1180,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ui_w = ui.as_weak();
         lib.on_open_player(move || {
             if let (Some(l), Some(u)) = (lib_w.upgrade(), ui_w.upgrade()) {
-                l.window().hide().ok();
+                // Show the player before hiding the library. Hiding the last visible window
+                // releases the event loop's keep-alive and posts a quit that a show issued
+                // afterwards in the same callback does not cancel.
                 u.window().show().ok();
+                l.window().hide().ok();
             }
         });
         let lib_w2 = lib.as_weak();
