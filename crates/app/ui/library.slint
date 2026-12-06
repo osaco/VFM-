@@ -189,10 +189,8 @@ export component LibraryPanel inherits Rectangle {
         Strings.s_library_network, Strings.s_library_playlists, Strings.s_library_recent,
         Strings.s_library_pinned, Strings.s_library_folders,
     ];
-    in-out property <[string]> sort-options: [
-        Strings.s_library_sort, Strings.s_library_recent, Strings.s_library_items_count,
-    ];
-    in-out property <string> section: "home";
+    in-out property <[string]> sort-options;
+    in-out property <int> sort-index: 0;
     in-out property <string> breadcrumb: Strings.s_library_home;
     in-out property <string> search-text;
     in-out property <bool> scanning: false;
@@ -218,6 +216,7 @@ export component LibraryPanel inherits Rectangle {
     callback add-file();
     callback submit-path(string);
     callback pin-row(int);
+    callback search-changed(string);
 
     // Set by the `Search` binding to move the caret into the library search field.
     in-out property <bool> focus-search: false;
@@ -293,7 +292,6 @@ export component LibraryPanel inherits Rectangle {
                             width: 100%; height: 100%;
                             key-pressed(event) => {
                                 if Keys.is-enter(event.text) || event.text == " " {
-                                    root.sidebar-index = i;
                                     root.sidebar-clicked(i);
                                     return accept;
                                 }
@@ -301,7 +299,7 @@ export component LibraryPanel inherits Rectangle {
                             }
                             itemtouch := TouchArea {
                                 width: 100%; height: 100%;
-                                clicked => { root.sidebar-index = i; root.sidebar-clicked(i); }
+                                clicked => { root.sidebar-clicked(i); }
                             }
                         }
                     }
@@ -319,7 +317,6 @@ export component LibraryPanel inherits Rectangle {
             VerticalLayout {
                 spacing: 0px;
 
-                // Toolbar
                 Rectangle {
                     height: Theme.control-height-lg + Theme.space-2;
                     HorizontalLayout {
@@ -353,6 +350,7 @@ export component LibraryPanel inherits Rectangle {
                         VfmDropdown {
                             width: root.toolbar-sort-width;
                             options: root.sort-options;
+                            current-index <=> root.sort-index;
                             selected(i) => { root.sort-changed(i); }
                         }
                         Rectangle { horizontal-stretch: 1; }
@@ -361,6 +359,8 @@ export component LibraryPanel inherits Rectangle {
                             placeholder: Strings.s_library_search_placeholder;
                             text <=> root.search-text;
                             focus-request: root.focus-search;
+                            edited(text) => { root.search-changed(text); }
+                            cleared => { root.search-changed(""); }
                         }
                         VfmIconButton {
                             size: Theme.control-height-sm; glyph-size: Theme.icon-size-sm;
@@ -616,7 +616,7 @@ export component LibraryWindow inherits Window {
     in-out property <[MediaRow]> rows <=> panel.rows;
     in-out property <[string]> sidebar-items <=> panel.sidebar-items;
     in-out property <[string]> sort-options <=> panel.sort-options;
-    in-out property <string> section <=> panel.section;
+    in-out property <int> sort-index <=> panel.sort-index;
     in-out property <string> breadcrumb <=> panel.breadcrumb;
     in-out property <string> search-text <=> panel.search-text;
     in-out property <bool> scanning <=> panel.scanning;
@@ -717,6 +717,7 @@ export component LibraryWindow inherits Window {
             forward => { root.forward(); }
             sidebar-clicked(i) => { root.sidebar-clicked(i); }
             sort-changed(i) => { root.sort-changed(i); }
+            search-changed(s) => { root.search-changed(s); }
             view-changed(i) => { root.view-changed(i); }
             add-folder => { root.add-folder(); }
             add-file => { root.add-file(); }

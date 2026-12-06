@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use vfm_core::open_media;
 use vfm_core::{
     format_timecode, format_timecode_long, should_resume, CoreEvent, Language, LibraryStore,
-    MediaItem, PlayerAction, PlayerStateMachine, Queue, Settings, SettingsStore, SortMode,
+    MediaItem, PlayerAction, PlayerStateMachine, Queue, Settings, SettingsStore,
     TelemetryAccumulator, ViewMode, WatchProgress,
 };
 use vlc_wrapper::events::PlayerEvent;
@@ -306,8 +306,14 @@ type HotkeyRouter = Rc<dyn Fn(slint::SharedString, bool, bool, bool, bool) -> bo
 /// The player and the library are separate Slint windows, so the bindings that belong to the
 /// library have to be applied to the right window and bring it forward, rather than each
 /// window growing its own half-implementation.
+enum LibraryHost {
+    /// Standalone fallback window; ComponentWeak is concrete-typed and remains a lifecycle
+    /// handle only. Add a PlayerWindow host only when T6 actually moves the panel there.
+    StandaloneLibrary(slint::Weak<LibraryWindow>),
+}
+
 struct LibNav {
-    lib: slint::Weak<LibraryWindow>,
+    host: LibraryHost,
     ui: slint::Weak<PlayerWindow>,
     controller: Arc<Mutex<library_ui::LibraryController>>,
     db: Rc<LibraryStore>,
@@ -315,9 +321,18 @@ struct LibNav {
 
 impl LibNav {
     /// Bring the library forward, leaving the player hidden.
+    fn standalone(&self) -> Option<LibraryWindow> {
+        match &self.host {
+            LibraryHost::StandaloneLibrary(weak) => weak.upgrade(),
+        }
+    }
+
     fn shown(&self) -> Option<LibraryWindow> {
-        let w = self.lib.upgrade()?;
-        library_ui::push_rows(&w, &self.controller.lock().unwrap());
+        let w = self.standalone()?;
+        {
+            let mut controller = self.controller.lock().unwrap();
+            library_ui::push_rows(&w, &mut controller);
+        }
         w.window().show().ok();
         if let Some(u) = self.ui.upgrade() {
             u.window().hide().ok();
@@ -772,13 +787,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let lib_controller = Arc::new(Mutex::new(library_ui::LibraryController::new(thumbs)));
     {
         let mut c = lib_controller.lock().unwrap();
+        c.sort = settings.get().library_sort;
         let _ = c.reload(&db);
-        library_ui::push_rows(&lib, &c);
+        library_ui::push_rows(&lib, &mut c);
     }
 
     // Helper: rebuild library rows on the UI thread after a data change.
     fn refresh_lib(
-        win: &LibraryWindow,
+        sink: &dyn library_ui::LibrarySink,
         db: &LibraryStore,
         controller: &Arc<Mutex<library_ui::LibraryController>>,
     ) {
@@ -786,19 +802,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Err(e) = c.reload(db) {
             log::error!("library reload failed: {e}");
         }
-        library_ui::push_rows(win, &c);
+        library_ui::push_rows(sink, &mut c);
     }
 
     /// Move the library to `section`, recording it as a history step and syncing the sidebar
     /// highlight, the breadcrumb and the network panel to it.
     fn goto_section(
-        win: &LibraryWindow,
+        sink: &dyn library_ui::LibrarySink,
         db: &LibraryStore,
         controller: &Arc<Mutex<library_ui::LibraryController>>,
         section: library_ui::Section,
         record: bool,
     ) {
-        if let Err(e) = library_ui::apply_section(win, db, controller, section, record) {
+        if let Err(e) = library_ui::apply_section(sink, db, controller, section, record) {
             log::error!("library navigation failed: {e}");
         }
     }
@@ -858,17 +874,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let lib_w = lib.as_weak();
         let controller = Arc::clone(&lib_controller);
         let db = Rc::clone(&db);
+        let settings = settings.clone();
         lib.on_sort_changed(move |index| {
             let Some(w) = lib_w.upgrade() else { return };
-            let modes = [
-                SortMode::NameAsc,
-                SortMode::DateNewest,
-                SortMode::DateOldest,
-            ];
-            controller.lock().unwrap().sort = modes
-                .get(index as usize)
-                .copied()
-                .unwrap_or(SortMode::NameAsc);
+            let Some(sort) = library_ui::sort_mode_at(index) else {
+                log::warn!("ignoring invalid library sort index {index}");
+                return;
+            };
+            controller.lock().unwrap().sort = sort;
+            if let Err(error) = settings.update(|current| current.library_sort = sort) {
+                log::error!("could not persist library sort: {error}");
+            }
             refresh_lib(&w, &db, &controller);
         });
         let controller = Arc::clone(&lib_controller);
@@ -1026,14 +1042,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 w.set_show_network_form(false);
                 refresh_lib(&w, &db, &controller);
             } else if mode == 3 {
-                for stream in library_ui::stream_entries_from_text(text) {
-                    if let Err(e) = db.add_stream(&stream) {
-                        log::error!("add stream failed: {e}");
+                let streams = library_ui::stream_entries_from_text(text);
+                if streams.is_empty() {
+                    log::error!("VFM: no valid stream entries found");
+                    return;
+                }
+                let mut added = false;
+                for stream in streams {
+                    match db.add_stream(&stream) {
+                        Ok(()) => added = true,
+                        Err(e) => log::error!("add stream failed: {e}"),
                     }
                 }
-                w.set_show_network_form(false);
-                controller.lock().unwrap().section = library_ui::Section::Network;
-                refresh_lib(&w, &db, &controller);
+                if added {
+                    goto_section(&w, &db, &controller, library_ui::Section::Network, true);
+                    w.set_show_network_form(false);
+                }
             } else {
                 log::error!("VFM: path not found or unsupported: {text}");
             }
@@ -1112,6 +1136,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 u.set_playing(true);
                 u.set_seek_position(0.0);
                 library_ui::push_queue_rows(&u, &queue.lock().unwrap());
+                if !library_ui::show_player_before_hide_library(
+                    || u.window().show().is_ok(),
+                    || {
+                        w.window().hide().ok();
+                    },
+                ) {
+                    log::error!(
+                        "could not show player after opening library row; library remains visible"
+                    );
+                    return;
+                }
             }
             if let Some(pp) = pip_w.upgrade() {
                 pp.set_filename(label);
@@ -1172,8 +1207,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let p = Arc::clone(&player);
         lib.on_seek_changed(move |pos| p.set_position(pos));
     }
-    // Back / forward use the library controller's section history via a simple stack kept
-    // in the widget's section property; delegate to sidebar by cycling for now.
     // Open player / close library.
     {
         let lib_w = lib.as_weak();
@@ -1329,6 +1362,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ui_weak = ui.as_weak();
         let language = Arc::clone(&ui_language);
         let pip_weak = pip_weak.clone();
+        let lib_weak = lib.as_weak();
         ui.on_toggle_rtl(move || {
             let Some(u) = ui_weak.upgrade() else { return };
             let next = {
@@ -1352,6 +1386,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             let rtl = i18n::is_rtl(next);
             u.global::<Theme>().set_rtl(rtl);
+            if let Some(l) = lib_weak.upgrade() {
+                strings_ui::apply_library(&l, next);
+                l.global::<Theme>().set_rtl(rtl);
+                l.set_sort_options(ModelRc::new(VecModel::from(library_ui::sort_options(next))));
+            }
             if let Some(pp) = pip_weak.upgrade() {
                 pp.global::<Theme>().set_rtl(rtl);
             }
@@ -3830,7 +3869,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // thing in either window. `Search`, `Back` and `Forward` used to all call
     // `open_library()`, which announced three distinct actions and performed one.
     let lib_nav = Rc::new(LibNav {
-        lib: lib.as_weak(),
+        host: LibraryHost::StandaloneLibrary(lib.as_weak()),
         ui: ui.as_weak(),
         controller: Arc::clone(&lib_controller),
         db: Rc::clone(&db),

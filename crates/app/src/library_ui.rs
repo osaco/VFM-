@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use slint::{SharedString, VecModel};
 use vfm_core::{
-    parse_m3u, FolderScanner, LibraryEntry, LibraryFilter, LibraryStore, MediaItem, MediaKind,
-    Queue, ScanOptions, SortMode, StreamEntry, ViewMode,
+    parse_m3u, FolderScanner, Language, LibraryEntry, LibraryFilter, LibraryStore, MediaItem,
+    MediaKind, Queue, ScanOptions, SortMode, StreamEntry, ViewMode,
 };
 
 use crate::{LibraryWindow, MediaRow, PlayerWindow, QueueRow};
@@ -357,12 +357,136 @@ pub fn to_slint(entry: &LibraryEntry, thumbs: &ThumbnailCache, duration_label: S
     }
 }
 
+/// Returns the sort mode selected by a toolbar option index.
+pub fn sort_mode_at(index: i32) -> Option<SortMode> {
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| SortMode::ALL.get(index).copied())
+}
+
+/// i18n key for the option occupying a given stable `SortMode::ALL` position.
+pub fn sort_label_key(mode: SortMode) -> &'static str {
+    match mode {
+        SortMode::NameAsc => "sort.name-asc",
+        SortMode::NameDesc => "sort.name-desc",
+        SortMode::DateNewest => "sort.date-newest",
+        SortMode::DateOldest => "sort.date-oldest",
+        SortMode::DurationDesc => "sort.duration-desc",
+        SortMode::DurationAsc => "sort.duration-asc",
+        SortMode::SizeDesc => "sort.size-desc",
+        SortMode::SizeAsc => "sort.size-asc",
+        SortMode::UnwatchedFirst => "sort.unwatched-first",
+        SortMode::WatchedFirst => "sort.watched-first",
+    }
+}
+
+/// Localized toolbar labels in the exact order consumed by `sort_mode_at`.
+pub fn sort_options(language: Language) -> Vec<SharedString> {
+    SortMode::ALL
+        .iter()
+        .map(|mode| crate::i18n::translate(language, sort_label_key(*mode)).into())
+        .collect()
+}
+
+/// Show the player before hiding the standalone library; keep the library visible if showing
+/// the player fails. Split out so lifecycle ordering is covered without native windows.
+pub fn show_player_before_hide_library(
+    show_player: impl FnOnce() -> bool,
+    hide_library: impl FnOnce(),
+) -> bool {
+    if !show_player() {
+        return false;
+    }
+    hide_library();
+    true
+}
+
+/// UI surface required by the library panel glue. It deliberately mirrors the panel API, not
+/// LibraryWindow's full API, so T6 can host the same panel in PlayerWindow without redesigning
+/// this seam. Only LibraryWindow implements it in 2B-1; the PlayerWindow impl is added only when
+/// that window actually hosts the panel. `LibNav` separately owns concrete weak window handles
+/// for lifecycle, since Slint ComponentWeak is concrete-typed.
+#[allow(dead_code)] // Reserved panel properties are consumed as T6 and 2B-2 wire their behaviors.
+pub trait LibrarySink {
+    fn sink_rows(&self, rows: slint::ModelRc<MediaRow>);
+    fn sink_sidebar_items(&self, items: slint::ModelRc<SharedString>);
+    fn sink_sort_options(&self, options: slint::ModelRc<SharedString>);
+    fn sink_sort_index(&self, index: i32);
+    fn sink_breadcrumb(&self, text: SharedString);
+    fn sink_search_text(&self, text: SharedString);
+    fn sink_scanning(&self, scanning: bool);
+    fn sink_show_network_form(&self, show: bool);
+    fn sink_input_mode(&self, mode: i32);
+    fn sink_network_url(&self, url: SharedString);
+    fn sink_view_mode(&self, mode: i32);
+    fn sink_selected_index(&self, index: i32);
+    fn sink_sidebar_index(&self, index: i32);
+    fn sink_can_go_back(&self, can: bool);
+    fn sink_can_go_forward(&self, can: bool);
+    fn sink_focus_search(&self, focus: bool);
+    fn search_focused(&self) -> bool;
+}
+
+impl LibrarySink for LibraryWindow {
+    fn sink_rows(&self, rows: slint::ModelRc<MediaRow>) {
+        LibraryWindow::set_rows(self, rows);
+    }
+    fn sink_sidebar_items(&self, items: slint::ModelRc<SharedString>) {
+        LibraryWindow::set_sidebar_items(self, items);
+    }
+    fn sink_sort_options(&self, options: slint::ModelRc<SharedString>) {
+        LibraryWindow::set_sort_options(self, options);
+    }
+    fn sink_sort_index(&self, index: i32) {
+        LibraryWindow::set_sort_index(self, index);
+    }
+    fn sink_breadcrumb(&self, text: SharedString) {
+        LibraryWindow::set_breadcrumb(self, text);
+    }
+    fn sink_search_text(&self, text: SharedString) {
+        LibraryWindow::set_search_text(self, text);
+    }
+    fn sink_scanning(&self, scanning: bool) {
+        LibraryWindow::set_scanning(self, scanning);
+    }
+    fn sink_show_network_form(&self, show: bool) {
+        LibraryWindow::set_show_network_form(self, show);
+    }
+    fn sink_input_mode(&self, mode: i32) {
+        LibraryWindow::set_input_mode(self, mode);
+    }
+    fn sink_network_url(&self, url: SharedString) {
+        LibraryWindow::set_network_url(self, url);
+    }
+    fn sink_view_mode(&self, mode: i32) {
+        LibraryWindow::set_view_mode(self, mode);
+    }
+    fn sink_selected_index(&self, index: i32) {
+        LibraryWindow::set_selected_index(self, index);
+    }
+    fn sink_sidebar_index(&self, index: i32) {
+        LibraryWindow::set_sidebar_index(self, index);
+    }
+    fn sink_can_go_back(&self, can: bool) {
+        LibraryWindow::set_can_go_back(self, can);
+    }
+    fn sink_can_go_forward(&self, can: bool) {
+        LibraryWindow::set_can_go_forward(self, can);
+    }
+    fn sink_focus_search(&self, focus: bool) {
+        LibraryWindow::set_focus_search(self, focus);
+    }
+    fn search_focused(&self) -> bool {
+        LibraryWindow::get_search_focused(self)
+    }
+}
+
 /// Move the library to `section`: update the controller, optionally record the step in the
 /// Back/Forward history, reload the rows and sync the sidebar highlight, breadcrumb and the
 /// network panel. Every entry point (sidebar click, Back, Forward, the `Search`/`Back`/
 /// `Forward` bindings) goes through here so the widget can never disagree with the controller.
 pub fn apply_section(
-    win: &LibraryWindow,
+    sink: &dyn LibrarySink,
     db: &LibraryStore,
     controller: &std::sync::Mutex<LibraryController>,
     section: Section,
@@ -370,31 +494,45 @@ pub fn apply_section(
 ) -> Result<(), rusqlite::Error> {
     {
         let mut c = controller.lock().unwrap();
+        let section_changed = c.section != section;
         c.section = section;
+        if section_changed {
+            c.query.clear();
+            sink.sink_search_text(SharedString::default());
+        }
         if record {
             c.nav.visit(section);
             c.nav.trim(50);
         }
         c.reload(db)?;
-        push_rows(win, &c);
+        push_rows(sink, &mut c);
         // Read the flags from the same lock that just changed the history, so the arrows can
         // never disagree with where the controller actually is.
-        win.set_can_go_back(c.nav.can_back());
-        win.set_can_go_forward(c.nav.can_forward());
+        sink.sink_can_go_back(c.nav.can_back());
+        sink.sink_can_go_forward(c.nav.can_forward());
     }
-    win.set_sidebar_index(section.index());
-    win.set_breadcrumb(
+    sink.sink_sidebar_index(section.index());
+    sink.sink_breadcrumb(
         crate::i18n::translate(crate::i18n::ui_language(), section.i18n_key()).into(),
     );
     let network = section == Section::Network;
-    win.set_show_network_form(network);
+    sink.sink_show_network_form(network);
     if network {
-        win.set_input_mode(3);
+        sink.sink_input_mode(3);
     }
     Ok(())
 }
 
-pub fn push_rows(win: &LibraryWindow, controller: &LibraryController) {
+pub fn push_rows(sink: &dyn LibrarySink, controller: &mut LibraryController) {
+    sink.sink_sort_options(slint::ModelRc::new(VecModel::from(sort_options(
+        crate::i18n::ui_language(),
+    ))));
+    sink.sink_sort_index(
+        SortMode::ALL
+            .iter()
+            .position(|mode| *mode == controller.sort)
+            .unwrap_or(0) as i32,
+    );
     let model = VecModel::<MediaRow>::default();
     for entry in &controller.rows {
         let duration = if entry.duration_ms > 0 {
@@ -404,7 +542,9 @@ pub fn push_rows(win: &LibraryWindow, controller: &LibraryController) {
         };
         model.push(to_slint(entry, &controller.thumbs, duration));
     }
-    win.set_rows(slint::ModelRc::new(model));
+    controller.selected = None;
+    sink.sink_rows(slint::ModelRc::new(model));
+    sink.sink_selected_index(-1);
 }
 
 pub fn queue_rows(queue: &Queue) -> Vec<QueueRow> {
@@ -484,6 +624,236 @@ pub fn item_from_entry(entry: &LibraryEntry) -> MediaItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use slint::Model;
+    use std::cell::{Cell, RefCell};
+
+    #[derive(Default)]
+    struct RecordingSink {
+        row_count: Cell<usize>,
+        can_go_back: Cell<bool>,
+        can_go_forward: Cell<bool>,
+        sidebar_index: Cell<i32>,
+        breadcrumb: RefCell<SharedString>,
+        search_text: RefCell<SharedString>,
+        sort_index: Cell<i32>,
+        show_network_form: Cell<bool>,
+        input_mode: Cell<i32>,
+        selected_index: Cell<i32>,
+    }
+
+    impl LibrarySink for RecordingSink {
+        fn sink_rows(&self, rows: slint::ModelRc<MediaRow>) {
+            self.row_count.set(rows.row_count());
+        }
+        fn sink_sidebar_items(&self, _: slint::ModelRc<SharedString>) {}
+        fn sink_sort_options(&self, _: slint::ModelRc<SharedString>) {}
+        fn sink_sort_index(&self, index: i32) {
+            self.sort_index.set(index);
+        }
+        fn sink_breadcrumb(&self, text: SharedString) {
+            *self.breadcrumb.borrow_mut() = text;
+        }
+        fn sink_search_text(&self, text: SharedString) {
+            *self.search_text.borrow_mut() = text;
+        }
+        fn sink_scanning(&self, _: bool) {}
+        fn sink_show_network_form(&self, show: bool) {
+            self.show_network_form.set(show);
+        }
+        fn sink_input_mode(&self, mode: i32) {
+            self.input_mode.set(mode);
+        }
+        fn sink_network_url(&self, _: SharedString) {}
+        fn sink_view_mode(&self, _: i32) {}
+        fn sink_selected_index(&self, index: i32) {
+            self.selected_index.set(index);
+        }
+        fn sink_sidebar_index(&self, index: i32) {
+            self.sidebar_index.set(index);
+        }
+        fn sink_can_go_back(&self, can: bool) {
+            self.can_go_back.set(can);
+        }
+        fn sink_can_go_forward(&self, can: bool) {
+            self.can_go_forward.set(can);
+        }
+        fn sink_focus_search(&self, _: bool) {}
+        fn search_focused(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn apply_network_syncs_sidebar_breadcrumb_and_history_without_a_window() {
+        let db = LibraryStore::in_memory().unwrap();
+        db.add_stream(&StreamEntry {
+            url: "https://example.test/live.m3u8".into(),
+            title: "Test stream".into(),
+        })
+        .unwrap();
+        let mut initial =
+            LibraryController::new(ThumbnailCache::new(PathBuf::from("test-thumbnails")));
+        initial.query = "stale query".into();
+        let controller = std::sync::Mutex::new(initial);
+        let sink = RecordingSink::default();
+
+        apply_section(&sink, &db, &controller, Section::Network, true).unwrap();
+
+        let mut state = controller.lock().unwrap();
+        assert_eq!(state.section, Section::Network);
+        assert!(state.query.is_empty());
+        assert!(sink.search_text.borrow().is_empty());
+        assert_eq!(state.nav.current(), Some(Section::Network));
+        assert!(state.nav.can_back());
+        assert!(sink.can_go_back.get());
+        assert!(!sink.can_go_forward.get());
+        assert_eq!(sink.sidebar_index.get(), Section::Network.index());
+        assert_eq!(sink.sort_index.get(), 0);
+        assert_eq!(sink.row_count.get(), 1);
+        assert!(matches!(
+            sink.breadcrumb.borrow().as_str(),
+            "Network" | "الشبكة"
+        ));
+        assert!(sink.show_network_form.get());
+        assert_eq!(sink.input_mode.get(), 3);
+        assert_eq!(state.nav.back(), Some(Section::Home));
+    }
+
+    #[test]
+    fn t04_sort_options_and_indices_cover_each_variant_once_in_both_languages() {
+        let expected_keys = [
+            "sort.name-asc",
+            "sort.name-desc",
+            "sort.date-newest",
+            "sort.date-oldest",
+            "sort.duration-desc",
+            "sort.duration-asc",
+            "sort.size-desc",
+            "sort.size-asc",
+            "sort.unwatched-first",
+            "sort.watched-first",
+        ];
+        let actual_keys: Vec<_> = SortMode::ALL
+            .iter()
+            .map(|mode| sort_label_key(*mode))
+            .collect();
+        assert_eq!(actual_keys, expected_keys);
+        assert_eq!(SortMode::ALL.len(), expected_keys.len());
+
+        for language in [Language::En, Language::Ar] {
+            let labels = sort_options(language);
+            assert_eq!(labels.len(), SortMode::ALL.len());
+            assert!(labels.iter().all(|label| !label.is_empty()));
+            let unique: std::collections::HashSet<_> =
+                labels.iter().map(|label| label.as_str()).collect();
+            assert_eq!(
+                unique.len(),
+                labels.len(),
+                "duplicate sort label in {language:?}"
+            );
+            for (index, mode) in SortMode::ALL.iter().enumerate() {
+                assert_eq!(sort_mode_at(index as i32), Some(*mode));
+                assert_eq!(
+                    labels[index].as_str(),
+                    crate::i18n::translate(language, sort_label_key(*mode))
+                );
+            }
+        }
+        assert_eq!(sort_mode_at(-1), None);
+        assert_eq!(sort_mode_at(SortMode::ALL.len() as i32), None);
+    }
+
+    #[test]
+    fn sort_indices_select_distinct_modes_and_expected_row_orders() {
+        let mut apple = LibraryEntry::new("apple.mkv").unwrap();
+        apple.title = "Apple".into();
+        apple.added = 20;
+        apple.duration_ms = 100;
+        apple.size_bytes = 300;
+        apple.watched = false;
+
+        let mut banana = LibraryEntry::new("banana.mkv").unwrap();
+        banana.title = "Banana".into();
+        banana.added = 40;
+        banana.duration_ms = 300;
+        banana.size_bytes = 100;
+        banana.watched = true;
+
+        let mut cherry = LibraryEntry::new("cherry.mkv").unwrap();
+        cherry.title = "Cherry".into();
+        cherry.added = 10;
+        cherry.duration_ms = 400;
+        cherry.size_bytes = 200;
+        cherry.watched = true;
+
+        let mut date = LibraryEntry::new("date.mkv").unwrap();
+        date.title = "Date".into();
+        date.added = 30;
+        date.duration_ms = 200;
+        date.size_bytes = 400;
+        date.watched = false;
+
+        let entries = vec![cherry, apple, date, banana];
+        let expected_orders = [
+            ["Apple", "Banana", "Cherry", "Date"],
+            ["Date", "Cherry", "Banana", "Apple"],
+            ["Banana", "Date", "Apple", "Cherry"],
+            ["Cherry", "Apple", "Date", "Banana"],
+            ["Cherry", "Banana", "Date", "Apple"],
+            ["Apple", "Date", "Banana", "Cherry"],
+            ["Date", "Apple", "Cherry", "Banana"],
+            ["Banana", "Cherry", "Apple", "Date"],
+            ["Apple", "Date", "Cherry", "Banana"],
+            ["Cherry", "Banana", "Apple", "Date"],
+        ];
+
+        for (index, expected) in expected_orders.iter().enumerate() {
+            let mode = sort_mode_at(index as i32).expect("each visible option has a mode");
+            let rows = LibraryFilter {
+                sort: mode,
+                ..Default::default()
+            }
+            .apply(entries.clone());
+            let actual: Vec<_> = rows.iter().map(|row| row.title.as_str()).collect();
+            assert_eq!(actual, expected, "sort index {index} ({mode:?})");
+        }
+    }
+
+    #[test]
+    fn open_row_lifecycle_shows_player_before_hiding_library() {
+        let order = RefCell::new(Vec::new());
+        assert!(show_player_before_hide_library(
+            || {
+                order.borrow_mut().push("show player");
+                true
+            },
+            || order.borrow_mut().push("hide library"),
+        ));
+        assert_eq!(*order.borrow(), ["show player", "hide library"]);
+
+        let order = RefCell::new(Vec::new());
+        assert!(!show_player_before_hide_library(
+            || {
+                order.borrow_mut().push("show failed");
+                false
+            },
+            || order.borrow_mut().push("hide library"),
+        ));
+        assert_eq!(*order.borrow(), ["show failed"]);
+    }
+
+    #[test]
+    fn push_rows_clears_controller_and_widget_selection_without_a_window() {
+        let mut controller =
+            LibraryController::new(ThumbnailCache::new(PathBuf::from("test-thumbnails")));
+        controller.selected = Some(3);
+        let sink = RecordingSink::default();
+
+        push_rows(&sink, &mut controller);
+
+        assert_eq!(controller.selected, None);
+        assert_eq!(sink.selected_index.get(), -1);
+    }
 
     #[test]
     fn section_index_round_trips() {
