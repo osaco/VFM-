@@ -18,19 +18,32 @@ Local build note: `.cargo\config.toml` links `tools\crt-math-shim` and points `r
 
 ## 2. Automated quality gates
 
-Run all four; all must pass with zero warnings:
+Run the generators, formatter, clippy, tests, and release build before a release. The release-quality commands are:
 
 ```powershell
 cargo fmt --all -- --check
 python tools\generate_theme.py --check
 python tools\generate_strings.py --check
 python tools\generate_icons.py --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --release --workspace --all-targets -- -D warnings
+cargo test --release --workspace
 cargo build --release -p vfm-app
 ```
 
-Expected counts after the smart-subtitle increment: **89 app + 187 core + 7 platform + 10 wrapper + 0 doc-test failures** (293 total). New core tests cover drop classification, natural episode ordering, playlist parsing, language ranking, CP1256 decoding and sync memory; new app tests cover the cancellable folder scan and language-ranked discovery. Cargo may print non-fatal `error deleting lock file for incremental compilation ... Access is denied` warnings on this host; the commands still exit 0.
+The current Phase 2B-1 working tree passed the debug-profile workspace gates: **337 tests** (105 app + 213 core + 9 platform + 10 wrapper; 0 failures), including the two T-07/T-08 windowless seam tests. The baseline tree at `a77e80a` has 103 app test attributes; the current tree has 105. A recursive source delta identifies the only two added app tests by name: `apply_network_syncs_sidebar_breadcrumb_and_history_without_a_window` and `push_rows_clears_controller_and_widget_selection_without_a_window`; thus 335 → 337 is reconciled as baseline 335 + T-07/T-08. The expected raw transcript `docs/audit/evidence/2b-1-tests.log` is absent, so the attribution is from source-count reconciliation and the recorded passing suite result, not an archived test listing. Release clippy/tests/build and clean-checkout integrity remain a deferred release blocker; they were not run in this checkpoint. VFM clean-checkout/release integrity is OPEN with no qualifying evidence in any tree; the recovered `recovery-clean/` artifacts belong to a separate project and do not meet that gate.
+
+From the next Phase 2B-2 gate run onward, preserve the complete workspace test transcript (including individual test names) at `docs/audit/evidence/2b-2-tests.log`. From the repository root, use PowerShell and retain the Cargo exit status:
+
+```powershell
+$env:TMP = 'D:/tmp'
+$env:TEMP = 'D:/tmp'
+$env:CARGO_TARGET_DIR = 'D:/vfm-build/vfm-2hy'
+$env:CARGO_INCREMENTAL = '0'
+New-Item -ItemType Directory -Force docs/audit/evidence | Out-Null
+cargo test --offline --workspace -j 1 2>&1 | Tee-Object -FilePath docs/audit/evidence/2b-2-tests.log
+$testExit = $LASTEXITCODE
+if ($testExit -ne 0) { exit $testExit }
+```
 
 ## 3. Headless engine acceptance (two files, resume, persistence)
 
@@ -160,6 +173,103 @@ Theme and language come from `.\testdata\phase3-run\settings.toml`
 | 10 | Network stream | Paste an `.m3u8` URL or local M3U file | Stream entries parsed (`#EXTINF` titles) and listed under Network | Ready |
 | 11 | Arabic RTL | `--library` with `language = "ar"` | Sidebar mirrors right, toolbar/icons mirror, Arabic strings shape correctly | Ready |
 | 12 | Persistence | Add folder/stream, restart with same `--data-dir` | Folders, streams, queue, pinned and watched flags all restored | Ready |
+
+### Phase 2B-1 checkpoint (scoped implementation and runtime checks complete; release blocker remains)
+
+Implemented the `LibrarySink` property-state seam and enum-backed `LibNav` standalone handle.
+LIB-08 is closed: the inert `LibraryPanel.section` property and its `LibraryWindow` forwarding
+property were removed, sidebar click/key handlers no longer write `sidebar-index`, and Rust section
+navigation is its single writer. `push_rows` clears both controller selection and widget
+`selected-index` to -1. Successful stream submission enters Network through `goto_section`, refreshes
+rows/sidebar/breadcrumb/history, then hides the form.
+
+Current-tree debug gates (all Cargo commands use `TMP=D:/tmp TEMP=D:/tmp CARGO_TARGET_DIR=D:/vfm-build/vfm-2hy CARGO_INCREMENTAL=0`):
+
+```text
+python tools/generate_strings.py --check
+python tools/generate_theme.py --check
+python tools/generate_icons.py --check
+TMP=D:/tmp TEMP=D:/tmp CARGO_TARGET_DIR=D:/vfm-build/vfm-2hy CARGO_INCREMENTAL=0 cargo fmt --all
+TMP=D:/tmp TEMP=D:/tmp CARGO_TARGET_DIR=D:/vfm-build/vfm-2hy CARGO_INCREMENTAL=0 cargo fmt --all -- --check
+git diff --check
+TMP=D:/tmp TEMP=D:/tmp CARGO_TARGET_DIR=D:/vfm-build/vfm-2hy CARGO_INCREMENTAL=0 cargo clippy --offline --workspace --all-targets -- -D warnings
+TMP=D:/tmp TEMP=D:/tmp CARGO_TARGET_DIR=D:/vfm-build/vfm-2hy CARGO_INCREMENTAL=0 cargo test --offline --workspace -j 1
+TMP=D:/tmp TEMP=D:/tmp CARGO_TARGET_DIR=D:/vfm-build/vfm-2hy CARGO_INCREMENTAL=0 cargo build --offline -p vfm-app -j 1
+```
+
+Results: generators, formatting, and diff checks PASS; debug workspace clippy PASS with warnings
+denied; workspace tests PASS (337 total: 105 app + 213 core + 9 platform + 10 wrapper); debug
+`vfm-app` build PASS. T-07 `apply_network_syncs_sidebar_breadcrumb_and_history_without_a_window` verifies
+Network state, a reloaded stream row, sidebar/breadcrumb, network form, and Back history through a
+recording sink without creating a Slint window. T-08
+`push_rows_clears_controller_and_widget_selection_without_a_window` verifies controller and widget
+selection reset.
+
+Runtime/capture evidence is archived at `docs/compare/phase-2b-1/README.md`: EN/AR current initial
+screens are byte-identical to their baseline captures (0 changed pixels each); interactive EN/AR
+Network navigation and successful `https://example.test/live.m3u8` submission produced a `live` row,
+updated Network state, hid the form, and Back/Forward returned Home/Network. Read-only SQLite checks
+found exactly that one URL/title row per fresh profile. No playback was attempted. Recovery-checkout
+evidence is under `docs/audit/evidence/recovery-clean/README.md` and belongs to a separate project.
+
+The Phase 2B-1 scoped checkpoint is **ACCEPTED**. This is not T6 completion: PlayerWindow still does
+not host the library panel. Clean-checkout/release integrity remains a deferred release blocker; no
+release-profile gates, 2B-2/2B-3 work, staging, or commit were performed.
+
+### Phase 2B-2a checkpoint (WP-4/WP-6 and sort rider; no commit)
+
+Implemented library-only edited/cleared search events, clearing query and field on section changes,
+all ten localized sort options with persisted `library_sort`, and Player-before-Library open-row
+ordering. Settings search (LIB-18), `play-all`, virtualization, thumbnails, queue/pin cards, view-mode
+persistence, and the 10k T-28 fixture remain deferred. T6 is still open: the Library panel remains a
+standalone window.
+
+Debug checks already run on this working tree (no release-profile gate):
+
+```text
+python tools/generate_strings.py --check
+python tools/generate_theme.py --check
+python tools/generate_icons.py --check
+TMP=D:/tmp TEMP=D:/tmp CARGO_TARGET_DIR=D:/vfm-build/vfm-2hy CARGO_INCREMENTAL=0 cargo fmt --all -- --check
+git diff --check
+TMP=D:/tmp TEMP=D:/tmp CARGO_TARGET_DIR=D:/vfm-build/vfm-2hy CARGO_INCREMENTAL=0 cargo clippy --offline --workspace --all-targets -- -D warnings
+TMP=D:/tmp TEMP=D:/tmp CARGO_TARGET_DIR=D:/vfm-build/vfm-2hy CARGO_INCREMENTAL=0 cargo test --offline --workspace -j 1
+TMP=D:/tmp TEMP=D:/tmp CARGO_TARGET_DIR=D:/vfm-build/vfm-2hy CARGO_INCREMENTAL=0 cargo build --offline -p vfm-app -j 1
+```
+
+Final post-popup debug gates PASS and are recorded in
+`docs/audit/evidence/2b-2a-dropdown-final-gates.log` (SHA-256
+`123d428a18190f9f0fd9925b5115a1c4e5157a42875741bfb0cad7e0a083038c`): generators, formatting,
+diff check, workspace Clippy with warnings denied, debug app build, and **340 tests passed, 0 failed**
+(108 app + 213 core + 9 platform + 10 wrapper). The historical 339-test transcript remains at
+`docs/audit/evidence/2b-2-tests.log` (SHA-256
+`e44a8893ed3de79dea6ae4a0f55b33ba687f733a91b42c6f2b1571f5904e66ac`). Tests required the
+installed VFM directory on PATH because `vendor/sqlite/lib/sqlite3.dll` is absent from this working
+tree; the runtime DLL used is byte-identical to the tracked HEAD version. No vendor or protected
+build-target files were changed. The app tests include
+`library_ui::tests::t04_sort_options_and_indices_cover_each_variant_once_in_both_languages`, which
+checks every label/index against `SortMode::ALL` in EN/AR and rejects invalid indices, and
+`library_ui::tests::sort_indices_select_distinct_modes_and_expected_row_orders`, which checks all
+ten projected row orders.
+
+Runtime captures and provenance are in `docs/compare/phase-2b-2a/README.md`. Search match/non-match,
+explicit clear, section-change clear, successful open-row showing the actual Player window while
+hiding Library, and EN/AR exclusive selection of all eight sidebar sections PASS. The dropdown popup
+was changed to a Slint `PopupWindow` after an Arabic capture exposed content-layer overlap; the fresh
+Arabic captures show all ten labels above the content layer. A real-mouse pass against this final
+popup build selected each of the ten options and verified its persisted `library_sort` value. Down×9
++ Enter also highlighted and persisted `watched_first`. Runtime details and hashes are in
+`docs/audit/evidence/2b-2a-dropdown-popup-runtime.log` (SHA-256
+`12ef65910b728671b7a6ce07fa5c95a2a7d04ff8f6aac3ae83c1b1f125dce9c1`). The UI build used was
+`D:/vfm-build/vfm-2hy/debug/VFM.exe` (SHA-256
+`8f307dd9fe2efeec2b02fa4f9c0705b56b90b723c36e4b45ead497471a58aaf1`); the dropdown follow-up used
+the disposable profile `D:/vfm-tmp/2b2a-clip-validation-ar`. No Settings search test is claimed.
+
+**2B-2a scoped checkpoint: ACCEPTED.** The authorized slice and debug-profile gates are complete.
+Stop before 2B-2b. T6 remains open because the library panel is still standalone, and clean-checkout/
+release integrity remains open. Release-profile gates are still required before any commit; nothing
+was staged or committed.
+User-owned `docs/audit/FIGMA_APP_AUDIT_AR.md` and untracked `vlc-help.txt` were left untouched.
 
 ## 4e. Mouse UX group (expected-by-every-player behaviours)
 
