@@ -573,7 +573,7 @@ export component VfmVolumeCone inherits Rectangle {
 export component VfmDropdown inherits Rectangle {
     in property <[string]> options;
     in-out property <int> current-index: 0;
-    in-out property <bool> open: false;
+    out property <bool> open <=> popup.is-open;
     callback selected(int);
 
     height: Theme.control-height-md;
@@ -599,46 +599,53 @@ export component VfmDropdown inherits Rectangle {
         Text { text: "⌄"; color: Theme.text-secondary; font-size: Theme.text-4; vertical-alignment: center; }
     }
 
-    if root.open: Rectangle {
+    popup := PopupWindow {
+        x: 0;
         y: root.height + Theme.space-1;
         width: max(root.width, Theme.menu-width);
-        height: min(320px, Theme.menu-row-height * root.options.length + Theme.space-2);
-        z: 20;
-        border-radius: Theme.radius-lg;
-        border-width: Theme.border-width;
-        border-color: Theme.border-default;
-        background: Theme.bg-elevated;
-        Flickable {
+        height: min(440px, Theme.menu-row-height * root.options.length + Theme.space-2);
+        close-policy: close-on-click-outside;
+        forward-focus: focus;
+
+        Rectangle {
             width: 100%; height: 100%;
-            content-height: option-layout.preferred-height;
-            option-layout := VerticalLayout {
-                width: parent.width;
-                padding: Theme.space-1;
-                spacing: 0px;
-                for option[i] in root.options: Rectangle {
-                    height: Theme.menu-row-height;
-                    border-radius: Theme.radius-md;
-                    background: i == root.current-index ? Theme.accent-soft : (row.has-hover ? Theme.bg-surface : transparent);
-                    HorizontalLayout {
-                        padding-left: Theme.space-3;
-                        padding-right: Theme.space-3;
-                        Text {
-                            text: option;
-                            color: i == root.current-index ? Theme.accent : Theme.text-body;
-                            font-family: Theme.font;
-                            font-size: Theme.text-3;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                            horizontal-alignment: Theme.rtl ? right : left;
-                            overflow: elide;
+            border-radius: Theme.radius-lg;
+            border-width: Theme.border-width;
+            border-color: Theme.border-default;
+            background: Theme.bg-elevated;
+            clip: true;
+            Flickable {
+                width: 100%; height: 100%;
+                content-height: option-layout.preferred-height;
+                option-layout := VerticalLayout {
+                    width: parent.width;
+                    padding: Theme.space-1;
+                    spacing: 0px;
+                    for option[i] in root.options: Rectangle {
+                        height: Theme.menu-row-height;
+                        border-radius: Theme.radius-md;
+                        background: i == root.current-index ? Theme.accent-soft : (row.has-hover ? Theme.bg-surface : transparent);
+                        HorizontalLayout {
+                            padding-left: Theme.space-3;
+                            padding-right: Theme.space-3;
+                            Text {
+                                text: option;
+                                color: i == root.current-index ? Theme.accent : Theme.text-body;
+                                font-family: Theme.font;
+                                font-size: Theme.text-3;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                horizontal-alignment: Theme.rtl ? right : left;
+                                overflow: elide;
+                            }
                         }
-                    }
-                    row := TouchArea {
-                        width: 100%; height: 100%;
-                        clicked => {
-                            root.current-index = i;
-                            root.selected(i);
-                            root.open = false;
+                        row := TouchArea {
+                            width: 100%; height: 100%;
+                            clicked => {
+                                root.current-index = i;
+                                root.selected(i);
+                                popup.close();
+                            }
                         }
                     }
                 }
@@ -649,8 +656,16 @@ export component VfmDropdown inherits Rectangle {
     focus := FocusScope {
         width: 100%; height: 100%;
         key-pressed(event) => {
-            if (event.text == " " || Keys.is-enter(event.text)) { root.open = !root.open; return accept; }
-            if (Keys.is-escape(event.text)) { root.open = false; return accept; }
+            if (event.text == " " || Keys.is-enter(event.text)) {
+                if root.open {
+                    root.selected(root.current-index);
+                    popup.close();
+                } else {
+                    popup.show();
+                }
+                return accept;
+            }
+            if (Keys.is-escape(event.text)) { popup.close(); return accept; }
             if (root.open && Keys.is-down(event.text)) {
                 root.current-index = min(root.current-index + 1, root.options.length - 1); return accept;
             }
@@ -661,7 +676,10 @@ export component VfmDropdown inherits Rectangle {
         }
         touch := TouchArea {
             width: 100%; height: 100%;
-            clicked => { root.open = !root.open; }
+            clicked => {
+                focus.focus();
+                if root.open { popup.close(); } else { popup.show(); }
+            }
         }
     }
 }
@@ -1147,6 +1165,8 @@ export component VfmScrollBar inherits Rectangle {
 export component VfmSearchField inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder;
+    callback edited(string);
+    callback cleared();
     // Raised by an app-level shortcut (Ctrl+F) to drop the caret into this field.
     in property <bool> focus-request: false;
     out property <bool> field-focused <=> input.has-focus;
@@ -1172,6 +1192,7 @@ export component VfmSearchField inherits Rectangle {
             input := TextInput {
                 width: 100%; height: 100%;
                 text <=> root.text;
+                edited => { root.edited(root.text); }
                 color: Theme.text-primary;
                 font-family: Theme.font;
                 font-size: Theme.text-3;
@@ -1191,7 +1212,15 @@ export component VfmSearchField inherits Rectangle {
         if root.text != "": Rectangle {
             width: Theme.icon-size-sm; height: Theme.icon-size-sm;
             Text { text: "×"; color: Theme.text-secondary; font-size: Theme.text-4; horizontal-alignment: center; vertical-alignment: center; }
-            TouchArea { width: 100%; height: 100%; clicked => { root.text = ""; } }
+            TouchArea {
+                width: 100%; height: 100%;
+                clicked => {
+                    if root.text != "" {
+                        root.text = "";
+                        root.cleared();
+                    }
+                }
+            }
         }
     }
 }
