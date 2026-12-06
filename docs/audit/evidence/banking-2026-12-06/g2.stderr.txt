@@ -1,0 +1,6 @@
+vfm: hotkey-pressed key='End' ctrl=false shift=false alt=false
+vfm: hotkey-pressed key='Space' ctrl=false shift=false alt=false
+vfm: hotkey-pressed key='End' ctrl=false shift=false alt=false
+vfm: hotkey-pressed key='' ctrl=false shift=true alt=false
+vfm: hotkey-pressed key='F4' ctrl=false shift=true alt=false
+vfm: native close requested

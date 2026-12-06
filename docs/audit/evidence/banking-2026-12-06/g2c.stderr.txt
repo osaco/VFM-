@@ -1,0 +1,6 @@
+vfm: hotkey-pressed key='ش' ctrl=false shift=false alt=false
+vfm: hotkey-pressed key='' ctrl=false shift=true alt=false
+vfm: hotkey-pressed key='ٍ' ctrl=false shift=true alt=false
+vfm: native close requested
+[0000020f9583da70] main vout display error: Failed to set on top
+[0000020f95843000] main vout display error: Failed to set on top

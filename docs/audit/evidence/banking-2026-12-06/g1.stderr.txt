@@ -1,0 +1,15 @@
+vfm: hotkey-pressed key='Right' ctrl=false shift=false alt=false
+vfm: hotkey-pressed key='Space' ctrl=false shift=false alt=false
+vfm: hotkey-pressed key='' ctrl=false shift=true alt=false
+vfm: hotkey-pressed key='F4' ctrl=false shift=true alt=false
+vfm: hotkey-pressed key='' ctrl=false shift=true alt=false
+vfm: hotkey-pressed key='F4' ctrl=false shift=true alt=false
+vfm: native close requested
+[000001ddcd5b8450] main vout display error: Failed to set on top
+[000001ddcd5b8450] main vout display error: Failed to set on top
+[h264 @ 000001ddc861f7c0] get_buffer() failed
+[h264 @ 000001ddc861f7c0] thread_get_buffer() failed
+[h264 @ 000001ddc861f7c0] no frame!
+[h264 @ 000001ddc863d980] get_buffer() failed
+[h264 @ 000001ddc863d980] thread_get_buffer() failed
+[h264 @ 000001ddc863d980] no frame!

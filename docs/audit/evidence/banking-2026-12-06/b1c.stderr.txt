@@ -1,0 +1,6 @@
+vfm: native close requested
+[000001fe173f25c0] main vout display error: Failed to set on top
+[000001fe173f7a30] main vout display error: Failed to set on top
+[h264 @ 000001fe11f75680] get_buffer() failed
+[h264 @ 000001fe11f75680] thread_get_buffer() failed
+[h264 @ 000001fe11f75680] no frame!

@@ -1,0 +1,13 @@
+vfm: UI update not delivered (channel full or closed); dropping it
+vfm: UI update not delivered (channel full or closed); dropping it
+vfm: UI update not delivered (channel full or closed); dropping it
+vfm: UI update not delivered (channel full or closed); dropping it
+vfm: UI update not delivered (channel full or closed); dropping it
+vfm: UI update not delivered (channel full or closed); dropping it
+vfm: native close requested
+[0000021767d46210] main vout display error: Failed to set on top
+[0000021767d51f10] main vout display error: Failed to set on top
+[0000021767d51f10] main vout display error: Failed to set on top
+[h264 @ 0000021764ba68c0] get_buffer() failed
+[h264 @ 0000021764ba68c0] thread_get_buffer() failed
+[h264 @ 0000021764ba68c0] no frame!

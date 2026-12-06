@@ -1,0 +1,14 @@
+vfm: hotkey-pressed key='' ctrl=true shift=false alt=false
+vfm: hotkey-pressed key='لا' ctrl=true shift=false alt=false
+vfm: hotkey-pressed key='' ctrl=true shift=false alt=false
+vfm: hotkey-pressed key='ه' ctrl=true shift=false alt=false
+vfm: hotkey-pressed key='' ctrl=true shift=false alt=false
+vfm: hotkey-pressed key='ح' ctrl=true shift=false alt=false
+vfm: hotkey-pressed key='د' ctrl=false shift=false alt=false
+vfm: hotkey-pressed key='ج' ctrl=false shift=false alt=false
+vfm: hotkey-pressed key='=' ctrl=false shift=false alt=false
+vfm: hotkey-pressed key='و' ctrl=false shift=false alt=false
+vfm: hotkey-pressed key='' ctrl=true shift=false alt=false
+vfm: hotkey-pressed key='و' ctrl=true shift=false alt=false
+vfm: hotkey-pressed key='س' ctrl=false shift=false alt=false
+vfm: native close requested

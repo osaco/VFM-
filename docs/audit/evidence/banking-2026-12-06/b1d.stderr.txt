@@ -1,0 +1,11 @@
+vfm: hotkey-pressed key='' ctrl=true shift=false alt=false
+vfm: hotkey-pressed key='س' ctrl=true shift=false alt=false
+vfm: native close requested
+[0000020d12152ef0] main vout display error: Failed to set on top
+[0000020d1215abe0] main vout display error: Failed to set on top
+[h264 @ 0000020d0d201800] get_buffer() failed
+[h264 @ 0000020d0d201800] thread_get_buffer() failed
+[h264 @ 0000020d0d201800] no frame!
+[h264 @ 0000020d0d224a80] get_buffer() failed
+[h264 @ 0000020d0d224a80] thread_get_buffer() failed
+[h264 @ 0000020d0d224a80] no frame!

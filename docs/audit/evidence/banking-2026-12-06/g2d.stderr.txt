@@ -1,0 +1,4 @@
+vfm: native close requested
+[000002a1f65620e0] main vout display error: Failed to set on top
+[000002a1f656dbc0] main vout display error: Failed to set on top
+[000002a1f6566e90] main vout display error: Failed to set on top
