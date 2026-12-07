@@ -33,13 +33,14 @@ function Test-AllManifestFiles {
     $bad = 0; $checked = 0
     foreach ($line in (Get-Content -LiteralPath (Join-Path $VendorDir "SHA256SUMS-3.0.24.txt"))) {
         if ($line -match '^([0-9a-f]{64})  (.+?)  (\d+)$') {
+            $expected = $Matches[1]
             $rel = $Matches[2] -replace '/', '\'
             if ($rel -notmatch '^plugins\\' -and $rel -notmatch '^libvlc\.dll$' -and $rel -notmatch '^libvlccore\.dll$') { continue }
             $full = Join-Path $VendorDir $rel
             if (-not (Test-Path -LiteralPath $full)) { Write-Host "MISSING: $rel"; $bad++; continue }
             $h = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLower()
             $checked++
-            if ($h -ne $Matches[1]) { Write-Host "MISMATCH: $rel"; $bad++ }
+            if ($h -ne $expected) { Write-Host "MISMATCH: $rel"; $bad++ }
         }
     }
     return @{ Bad = $bad; Checked = $checked }
@@ -96,13 +97,14 @@ if (-not (Test-Path -LiteralPath $manifest)) {
 $bad = 0; $checked = 0
 foreach ($line in (Get-Content -LiteralPath $manifest)) {
         if ($line -match '^([0-9a-f]{64})  (.+?)  (\d+)$') {
+            $expected = $Matches[1]
         $rel = $Matches[2] -replace '/', '\'
         if ($rel -notmatch '^plugins\\' -and $rel -notmatch '^libvlc\.dll$' -and $rel -notmatch '^libvlccore\.dll$') { continue }
         $full = Join-Path $vendor $rel
         if (-not (Test-Path -LiteralPath $full)) { Write-Host "FAIL-FAST: missing $rel"; $bad++; continue }
         $h = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash.ToLower()
         $checked++
-        if ($h -ne $Matches[1]) { Write-Host "FAIL-FAST: hash mismatch $rel"; $bad++ }
+        if ($h -ne $expected) { Write-Host "FAIL-FAST: hash mismatch $rel"; $bad++ }
     }
 }
 if ($bad -gt 0) { throw "provisioning verification failed: $bad mismatched/missing runtime files" }
