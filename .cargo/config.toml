@@ -4,8 +4,8 @@
 # CI with a full VS + Windows SDK install does not need this block.
 [env]
 # This host has no MSVC headers for the bundled SQLite C build; link the official DLL.
-SQLITE3_LIB_DIR = "D:/تجاربي/VLC MAINE 2 HY/vendor/sqlite/lib"
-SQLITE3_INCLUDE_DIR = "D:/تجاربي/VLC MAINE 2 HY/vendor/sqlite/include"
+SQLITE3_LIB_DIR = "D:/تجاربي/VFM unified/vendor/sqlite/lib"
+SQLITE3_INCLUDE_DIR = "D:/تجاربي/VFM unified/vendor/sqlite/include"
 
 # Build output lives on the roomy volume, in a directory named after THIS project.
 # It must be per-project: a shared target directory lets another checkout that also
@@ -14,7 +14,7 @@ SQLITE3_INCLUDE_DIR = "D:/تجاربي/VLC MAINE 2 HY/vendor/sqlite/include"
 # CI keeps its own layout via CARGO_TARGET_DIR in .github/workflows/build.yml, so this
 # host-specific path never has to exist on a runner.
 [build]
-target-dir = "D:/vfm-build/vfm-2hy"
+target-dir = "C:/vfm-build/vfm-unified-target"
 
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "link-arg=D:/تجاربي/VLC MAINE 2 HY/tools/crt-math-shim/target/release/crt_math_shim.lib"]
+rustflags = ["-C", "link-arg=D:/تجاربي/VFM unified/tools/crt-math-shim/target/release/crt_math_shim.lib"]
