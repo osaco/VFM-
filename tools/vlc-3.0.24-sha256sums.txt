@@ -4,19 +4,19 @@
 # official VideoLAN 3.0.24 win64 archive over HTTPS, verify the ARCHIVE hash,
 # extract runtime files only (no third-party mirrors).
 #
-# CANONICAL FLAT SET: 751 files (pinned below).
+# CANONICAL FLAT SET: 747 files (pinned below).
 # KNOWN EXTRA (NOT pinned, cleanup proposal pending): 363 files under
 # plugins/plugins/ = a nested duplicate from a double fetch - harmless to
 # libVLC but sloppy; removal needs approval.
 #
-# Expected clean 3.0.24 win64 file count: 751 (2 root DLLs + 749 plugin files).
+# Expected clean 3.0.24 win64 file count: 747 (2 root DLLs + 745 plugin files).
 
 003189e0271bdcfc593b5cdc66b4022565384d6a5bd4a1c42becc6321f128e29  AUTHORS.txt  20213
 189b1af95d661151e054cea10c91b3d754e4de4d3fecfb074c1fb29476f7167b  COPYING.txt  18431
 fa20b133f79d6e56b108159f6a3394ecf6cd44cd09fa466a6483cdf4316a7695  NEWS.txt  224180
 3d1625d1a8aaa9f6e144a652969bee7b412215c51e59befde726e3e9e3f4eef9  README.md  906
 56951348f503a7cd9a635c36e0ea4ff8df3dda3fbec41512885d5671ecf5c64a  README.txt  2816
-3d368f51b691400a22e44161f29103b29992a06ce6741fb3aa2fe5677816b014  SHA256SUMS-3.0.24.txt  78806
+c66e0871ad895042fa42e31674074d52728bb61e6688a17bf1034a7662d2c9a0  SHA256SUMS-3.0.24.txt  82481
 07f1b42b0079de03a82052b5159ffb262100c996a93c183fa95b0fe9b67bd255  THANKS.txt  5774
 3defa08849e4a521e73f094624fa22e2a887a61527e0e442324c3357f438cd90  axvlc.dll  1385920
 05ca927052cf83663b29546b06998b03ea7fbcd288f7c99e7af8b215ac77ec4e  hrtfs/dodeca_and_7channel_3DSL_HRTF.sofa  92388
@@ -284,13 +284,10 @@ c47822bec0a5d892f1f91b9ecbbf4db97b93fcc27e4bd1de2ee98637150cc7fb  msi/product.wx
 cf865553c4818f08d061a8078729412ad1bfbbc1d9e3849a812319b1f9bd0b07  plugins/access/libaccess_concat_plugin.dll  44992
 9b7ee72fce0798870e6fff4bdb15ef1c290c28ac031a9ffaedd26e6a5bb27ad3  plugins/access/libaccess_imem_plugin.dll  74176
 485a229ca4700ade774884b3b53a3441720e895f23eb692947f7f7971159ba84  plugins/access/libaccess_mms_plugin.dll  107968
-cdfc00385bb945ee4d19344c03e8eca20b737d8a680aecdbf8487e8a1543ba6f  plugins/access/libaccess_realrtsp_plugin.dll  149912
 20a60921d809cebfeac1886e41f2cd58300c7cab3d2e1afd7f6bed69e5367415  plugins/access/libaccess_srt_plugin.dll  4349888
 9aae534511a1c8418f9f0a07f776912fb0ec69bb4d2de9ce8fd1172814d0627d  plugins/access/libaccess_wasapi_plugin.dll  61888
 a84c95cfc0231e52dc7ea6b5bd0813017f5abc71d67ea38cdc7b6ef1007a5b7a  plugins/access/libattachment_plugin.dll  41920
-6c4988447962869a30c5fdfa975af2a12a422f0222a3a2d5c58883ec5fded109  plugins/access/libbluray-awt-j2se-1.4.0.jar  73520
 32abca728318f04108dc057c747d75451e7e3138ea2efa4917f17fbc28d2263e  plugins/access/libbluray-awt-j2se-1.4.1.jar  74406
-d1cb6973de25c813defcf5df17966656c2efd01aad178d43334c3a65b3fd4035  plugins/access/libbluray-j2se-1.4.0.jar  786045
 d5e77dc1f606d16e2a0d65fe7df694ef51b5caf7769469a28fb0b1026d66f75b  plugins/access/libbluray-j2se-1.4.1.jar  797312
 dfa5523a0dd091429f826960f646303148fe293176647ddc8458b2303579dafc  plugins/access/libcdda_plugin.dll  985024
 d52eaeb2f21cf714421c50f1f7f6afe04292fa09cd3b0d61cdaf795a62fdb841  plugins/access/libdcp_plugin.dll  2717632
@@ -398,7 +395,6 @@ f03d7fcb57fe0470d3fdf944b025a221726cb2597276d12db0b1e8aeb4494bff  plugins/codec/
 c1c0c1d25dd3742bbcecd1f26e2e571be1de21f19d1e0ea87400f79551aa6146  plugins/codec/librtpvideo_plugin.dll  41408
 78dbc8778f1b2f8ce6b30e337218c4231fd1b9605b823883ab2ee35affe987ca  plugins/codec/libscte18_plugin.dll  48576
 735512c10e42ef9e4fdd610c523f187ec60f44c128a143add087c13d05e46bc9  plugins/codec/libscte27_plugin.dll  61376
-19536035986fa73e9b2ac6971c296409072c028b7992c2362ad77b5427b26c45  plugins/codec/libsdl_image_plugin.dll  802712
 4b43b1da2eb29f5c7c33155376365351bc55bebaf36055fb80836964e7d758ed  plugins/codec/libspdif_plugin.dll  41408
 d7db3d56bd0c68045021ac76acc52b14c71a1714c1552430f1a4939ba4d4449c  plugins/codec/libspeex_plugin.dll  169408
 558c3bbe783c8e76a43a6b2a07ec9041cd6ab01dd80bc6f8dda505a06772d7b0  plugins/codec/libspudec_plugin.dll  54208
