@@ -1,4 +1,4 @@
-# gate.ps1 - the canonical acceptance gate (WP-00 CI).
+﻿# gate.ps1 - the canonical acceptance gate (WP-00 CI).
 # cargo fmt --check + clippy -D warnings + test + release build, low parallelism.
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -11,8 +11,10 @@ $root = Split-Path -Parent $PSScriptRoot
 $sdkLibs = Join-Path $root "third_party\windows-sdk-x64\c\um\x64"
 $sdkManifest = Join-Path $root "tools\windows-sdk-um-x64-SHA256SUMS.txt"
 if (-not (Test-Path -LiteralPath (Join-Path $sdkLibs "ComCtl32.Lib"))) {
-    $bootstrapSrc = "D:\تجاربي\VLC MAINE\third_party\windows-sdk-x64\c\um\x64"
-    if (-not (Test-Path -LiteralPath $bootstrapSrc)) {
+    # The bootstrap source is provided by the operator via VFM_MAINE_BOOTSTRAP
+    # (the local MAINE checkout's bootstrapped SDK copy). No literal path.
+    $bootstrapSrc = $env:VFM_MAINE_BOOTSTRAP
+    if (-not $bootstrapSrc -or -not (Test-Path -LiteralPath $bootstrapSrc)) {
         throw "SDK import libs missing at $sdkLibs and no bootstrap source at $bootstrapSrc - install the Windows SDK um libs"
     }
     New-Item -ItemType Directory -Force -Path $sdkLibs | Out-Null
@@ -49,6 +51,19 @@ if ($LASTEXITCODE -ne 0) { cargo fmt --all; cargo fmt --all -- --check }
 if ($LASTEXITCODE -ne 0) { exit 1 }
 cargo clippy --locked --release --workspace --all-targets -j 1 -- -D warnings
 if ($LASTEXITCODE -ne 0) { exit 1 }
+# Seed sqlite3.dll beside the test binaries: they statically import it and a
+# fresh target otherwise fails with STATUS_DLL_NOT_FOUND (0xC0000135). The
+# source is THIS repo's committed, official-pinned vendor copy (4B59D3CD...).
+# The target dir comes from this repo's own .cargo/config.toml (the gate
+# child process has no CARGO_TARGET_DIR env of its own).
+$configTarget = (Select-String -LiteralPath (Join-Path $root ".cargo\config.toml") -Pattern 'target-dir\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+$sqliteSrc = Join-Path $root "vendor\sqlite\lib\sqlite3.dll"
+foreach ($dst in (Join-Path $configTarget "release\deps"), (Join-Path $configTarget "release")) {
+    if ((Test-Path -LiteralPath $dst) -and (Test-Path -LiteralPath $sqliteSrc)) {
+        Copy-Item -LiteralPath $sqliteSrc -Destination (Join-Path $dst "sqlite3.dll") -Force
+    }
+}
+Write-Host "gate: sqlite3.dll runtime seeded"
 cargo test --locked --release --workspace -j 1
 if ($LASTEXITCODE -ne 0) { exit 1 }
 cargo build --locked --release -p vfm-app
