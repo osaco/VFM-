@@ -198,8 +198,16 @@ pub fn combo_from(text: &str, ctrl: bool, shift: bool, alt: bool) -> Option<Stri
     let mut chars = text.chars();
     let first = chars.next()?;
     if chars.next().is_some() {
-        // Named keys such as "ArrowLeft" or multi-character text: keep as-is.
-        return Some(normalize_combo(&with_modifiers(text, ctrl, shift, alt)));
+        // Multi-character text is either a canonical named key ("F11",
+        // "ArrowLeft" — how bindings and programmatic paths spell them) or
+        // IME/ligature output such as Arabic lam-alef: ONE physical press
+        // producing two characters. D-17b ligature guard: only the canonical
+        // names may become a shortcut key, so a single key press can never
+        // capture a ligature string as its binding.
+        if named_key_text(text) {
+            return Some(normalize_combo(&with_modifiers(text, ctrl, shift, alt)));
+        }
+        return None;
     }
     let code = first as u32;
     let key = if code < 0x20 || code == 0x7f {
@@ -237,8 +245,45 @@ pub fn combo_from(text: &str, ctrl: bool, shift: bool, alt: bool) -> Option<Stri
     Some(normalize_combo(&with_modifiers(&key, ctrl, shift, alt)))
 }
 
-/// Slint's private-use codepoints for keys that have no printable text.
+/// The canonical multi-character key names a binding may spell out.
 ///
+/// Multi-character event text that is NOT one of these is IME/ligature output
+/// (D-17b): one physical key press produced several characters, and capturing
+/// that string as a shortcut key would corrupt the binding.
+fn named_key_text(text: &str) -> bool {
+    matches!(
+        text,
+        "Tab"
+            | "Enter"
+            | "Backspace"
+            | "Escape"
+            | "Delete"
+            | "Space"
+            | "ArrowUp"
+            | "ArrowDown"
+            | "ArrowLeft"
+            | "ArrowRight"
+            | "Insert"
+            | "Home"
+            | "End"
+            | "PageUp"
+            | "PageDown"
+            | "F1"
+            | "F2"
+            | "F3"
+            | "F4"
+            | "F5"
+            | "F6"
+            | "F7"
+            | "F8"
+            | "F9"
+            | "F10"
+            | "F11"
+            | "F12"
+    )
+}
+
+/// Slint's private-use codepoints for keys that have no printable text.
 /// Verified empirically against the Win32 backend this app ships with: arrows occupy
 /// U+F700..F703, F1..F12 continue from F704, and the navigation cluster lives around
 /// F727..F72D. Codes without a canonical name here stay untouched.
@@ -269,6 +314,13 @@ fn named_key(code: u32) -> Option<&'static str> {
 /// English layout is unaffected. Any other character goes through `VkKeyScanW`, which
 /// answers "which virtual key types this?" for the current layout; the virtual key is
 /// then rendered as its US-layout symbol, matching how bindings are stored.
+///
+/// Shift guard (D-17b): `VkKeyScanW` also reports the modifiers needed to type the
+/// character, and that output is deliberately DISCARDED here — it is used only as a
+/// filter that rejects keys needing more than plain Shift (AltGr and friends). The
+/// Shift state in every combo comes exclusively from the keyboard event's modifier
+/// flags that the callers pass in; it is never inferred from the character's casing,
+/// from `VkKeyScanW`, or from any cached state.
 fn physical_key(first: char) -> char {
     if first.is_ascii_alphanumeric() {
         return first;
@@ -508,6 +560,40 @@ mod tests {
         assert_eq!(combo_from(" ", false, false, false).unwrap(), "Space");
         assert_eq!(combo_from("x", false, true, false).unwrap(), "Shift+X");
         assert_eq!(combo_from("\u{7f}", false, false, false).unwrap(), "Delete");
+    }
+
+    #[test]
+    fn ligature_output_is_never_a_shortcut_key() {
+        // D-17b ligature guard: one physical press producing two characters
+        // (Arabic lam-alef and friends) must never capture that string as the
+        // binding — with or without modifiers.
+        assert_eq!(combo_from("لا", false, false, false), None);
+        assert_eq!(combo_from("لا", true, false, false), None);
+        assert_eq!(combo_from("لا", false, true, false), None);
+        // The canonical named keys still travel the multi-char path.
+        assert_eq!(combo_from("F11", false, false, false).unwrap(), "F11");
+        assert_eq!(
+            combo_from("ArrowLeft", false, false, true).unwrap(),
+            "Alt+ArrowLeft"
+        );
+    }
+
+    #[test]
+    fn shift_comes_from_the_event_never_from_inference() {
+        // The event reports Shift and the produced character is lowercase:
+        // the combo carries Shift (the event decides).
+        assert_eq!(combo_from("b", false, true, false).unwrap(), "Shift+B");
+        // The produced character is uppercase but the event says Shift is
+        // released (CapsLock, an IME): NO Shift is inferred from the casing.
+        assert_eq!(combo_from("B", false, false, false).unwrap(), "B");
+        // Pressed then released: a pure function keeps no cached modifier
+        // state between calls, so the same text maps strictly by the flags.
+        assert_eq!(combo_from("b", false, false, false).unwrap(), "B");
+        assert_eq!(combo_from("b", false, true, false).unwrap(), "Shift+B");
+        assert_eq!(combo_from("b", false, false, false).unwrap(), "B");
+        // Shortcuts that intentionally require Shift keep working: the event
+        // Shift lands in the combo with a non-letter key too.
+        assert_eq!(combo_from(";", false, true, false).unwrap(), "Shift+;");
     }
 
     #[test]
