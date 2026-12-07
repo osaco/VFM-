@@ -954,6 +954,7 @@ pub fn apply_gallery(ui: &GalleryWindow, language: Language) {
     strings.set_s_layout_settings(i18n::translate(language, "layout.settings").into());
     strings.set_s_layout_snapshot(i18n::translate(language, "layout.snapshot").into());
     strings.set_s_layout_repeat(i18n::translate(language, "layout.repeat").into());
+    strings.set_s_player_load_timeout(i18n::translate(language, "player.load-timeout").into());
     strings.set_s_layout_shuffle(i18n::translate(language, "layout.shuffle").into());
     strings.set_s_layout_speed(i18n::translate(language, "layout.speed").into());
     strings.set_s_layout_chapters(i18n::translate(language, "layout.chapters").into());
@@ -1905,6 +1906,7 @@ pub fn apply_player(ui: &PlayerWindow, language: Language) {
     strings.set_s_layout_settings(i18n::translate(language, "layout.settings").into());
     strings.set_s_layout_snapshot(i18n::translate(language, "layout.snapshot").into());
     strings.set_s_layout_repeat(i18n::translate(language, "layout.repeat").into());
+    strings.set_s_player_load_timeout(i18n::translate(language, "player.load-timeout").into());
     strings.set_s_layout_shuffle(i18n::translate(language, "layout.shuffle").into());
     strings.set_s_layout_speed(i18n::translate(language, "layout.speed").into());
     strings.set_s_layout_chapters(i18n::translate(language, "layout.chapters").into());
@@ -2856,6 +2858,7 @@ pub fn apply_pip(ui: &PipWindow, language: Language) {
     strings.set_s_layout_settings(i18n::translate(language, "layout.settings").into());
     strings.set_s_layout_snapshot(i18n::translate(language, "layout.snapshot").into());
     strings.set_s_layout_repeat(i18n::translate(language, "layout.repeat").into());
+    strings.set_s_player_load_timeout(i18n::translate(language, "player.load-timeout").into());
     strings.set_s_layout_shuffle(i18n::translate(language, "layout.shuffle").into());
     strings.set_s_layout_speed(i18n::translate(language, "layout.speed").into());
     strings.set_s_layout_chapters(i18n::translate(language, "layout.chapters").into());
@@ -3807,6 +3810,7 @@ pub fn apply_library(ui: &LibraryWindow, language: Language) {
     strings.set_s_layout_settings(i18n::translate(language, "layout.settings").into());
     strings.set_s_layout_snapshot(i18n::translate(language, "layout.snapshot").into());
     strings.set_s_layout_repeat(i18n::translate(language, "layout.repeat").into());
+    strings.set_s_player_load_timeout(i18n::translate(language, "player.load-timeout").into());
     strings.set_s_layout_shuffle(i18n::translate(language, "layout.shuffle").into());
     strings.set_s_layout_speed(i18n::translate(language, "layout.speed").into());
     strings.set_s_layout_chapters(i18n::translate(language, "layout.chapters").into());
@@ -4758,6 +4762,7 @@ pub fn apply_settings(ui: &SettingsWindow, language: Language) {
     strings.set_s_layout_settings(i18n::translate(language, "layout.settings").into());
     strings.set_s_layout_snapshot(i18n::translate(language, "layout.snapshot").into());
     strings.set_s_layout_repeat(i18n::translate(language, "layout.repeat").into());
+    strings.set_s_player_load_timeout(i18n::translate(language, "player.load-timeout").into());
     strings.set_s_layout_shuffle(i18n::translate(language, "layout.shuffle").into());
     strings.set_s_layout_speed(i18n::translate(language, "layout.speed").into());
     strings.set_s_layout_chapters(i18n::translate(language, "layout.chapters").into());
@@ -5709,6 +5714,7 @@ pub fn apply_onboarding(ui: &OnboardingWindow, language: Language) {
     strings.set_s_layout_settings(i18n::translate(language, "layout.settings").into());
     strings.set_s_layout_snapshot(i18n::translate(language, "layout.snapshot").into());
     strings.set_s_layout_repeat(i18n::translate(language, "layout.repeat").into());
+    strings.set_s_player_load_timeout(i18n::translate(language, "player.load-timeout").into());
     strings.set_s_layout_shuffle(i18n::translate(language, "layout.shuffle").into());
     strings.set_s_layout_speed(i18n::translate(language, "layout.speed").into());
     strings.set_s_layout_chapters(i18n::translate(language, "layout.chapters").into());
@@ -6660,6 +6666,7 @@ pub fn apply_open(ui: &OpenMediaWindow, language: Language) {
     strings.set_s_layout_settings(i18n::translate(language, "layout.settings").into());
     strings.set_s_layout_snapshot(i18n::translate(language, "layout.snapshot").into());
     strings.set_s_layout_repeat(i18n::translate(language, "layout.repeat").into());
+    strings.set_s_player_load_timeout(i18n::translate(language, "player.load-timeout").into());
     strings.set_s_layout_shuffle(i18n::translate(language, "layout.shuffle").into());
     strings.set_s_layout_speed(i18n::translate(language, "layout.speed").into());
     strings.set_s_layout_chapters(i18n::translate(language, "layout.chapters").into());
@@ -7611,6 +7618,7 @@ pub fn apply_customize(ui: &CustomizeWindow, language: Language) {
     strings.set_s_layout_settings(i18n::translate(language, "layout.settings").into());
     strings.set_s_layout_snapshot(i18n::translate(language, "layout.snapshot").into());
     strings.set_s_layout_repeat(i18n::translate(language, "layout.repeat").into());
+    strings.set_s_player_load_timeout(i18n::translate(language, "player.load-timeout").into());
     strings.set_s_layout_shuffle(i18n::translate(language, "layout.shuffle").into());
     strings.set_s_layout_speed(i18n::translate(language, "layout.speed").into());
     strings.set_s_layout_chapters(i18n::translate(language, "layout.chapters").into());

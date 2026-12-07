@@ -375,6 +375,12 @@ impl LibNav {
     }
 }
 
+// P0 watchdog (VFM-002, ported from MAINE load_watchdog.rs): module-level so
+// every load site (swap_media callers), the presenter thread and the idle
+// timer see the same state.
+static LOAD_WATCHDOG: Mutex<vfm_core::LoadWatchdog> =
+    Mutex::new(vfm_core::LoadWatchdog::new(vfm_core::LOCAL_LOAD_TIMEOUT));
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     logging::init();
     logging::stage("start");
@@ -1318,6 +1324,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let pip_weak = pip_weak.clone();
         ui.on_stop_playback(move || {
             p.stop();
+            LOAD_WATCHDOG.lock().unwrap().clear();
             if let Some(s) = smtc.as_ref() {
                 s.set_playing(false);
             }
@@ -2719,6 +2726,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     std::thread::sleep(Duration::from_millis(10));
                     continue;
                 };
+                // Frames arriving = the pending load OPENED: disarm the watchdog.
+                LOAD_WATCHDOG.lock().unwrap().take();
                 if frames.has_pending() && !in_flight.swap(true, Ordering::AcqRel) {
                     let ui_weak = ui_weak.clone();
                     let frames = Arc::clone(&frames);
@@ -2860,6 +2869,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     smtc::MediaKey::Stop => {
                         p.stop();
+                        LOAD_WATCHDOG.lock().unwrap().clear();
                         if let Some(s) = smtc.as_ref() {
                             s.set_playing(false);
                         }
@@ -5108,10 +5118,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
     ];
     let idle_watchdog = slint::Timer::default();
+    let load_watchdog_ui = ui.as_weak();
     idle_watchdog.start(
         slint::TimerMode::Repeated,
         Duration::from_millis(500),
         move || {
+            // P0 watchdog (VFM-002): fail a local load that libVLC accepted but
+            // never opened within LOCAL_LOAD_TIMEOUT; surface an honest OSD.
+            if let Some(failed) = LOAD_WATCHDOG.lock().unwrap().check_timeout(Instant::now()) {
+                log::error!("load timed out: {}", failed.path.display());
+                let name = failed
+                    .path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                crate::osd_named(&load_watchdog_ui, "player.load-timeout", &name);
+            }
             if !live_windows.iter().any(|check| check()) {
                 let _ = slint::quit_event_loop();
             }
@@ -5759,6 +5781,18 @@ fn swap_media(
     }
     player.set_media(&media);
     player.play()?;
+    // The load was accepted: arm the watchdog with a FULL timeout (the P0
+    // fix: a load accepted seconds after an earlier one must not inherit
+    // its clock).
+    LOAD_WATCHDOG.lock().unwrap().accept(
+        vfm_core::PendingLoad::new(
+            path.to_path_buf(),
+            path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        ),
+        Instant::now(),
+    );
     // The real size is only readable from the player's own media handle once it is demuxed.
     let generation = OPEN_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
     align_video_to_source(

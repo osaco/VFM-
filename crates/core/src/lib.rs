@@ -8,6 +8,8 @@ pub mod drop;
 pub mod hotkeys;
 pub mod layout;
 pub mod library;
+pub use load_watchdog::{LoadWatchdog, PendingLoad, LOCAL_LOAD_TIMEOUT};
+pub mod load_watchdog;
 pub mod look;
 pub mod machine;
 pub mod open_media;
