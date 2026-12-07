@@ -38,3 +38,4 @@ Thumbs.db
 *.bmp
 /testdata/*-profile/
 /work/
+tools/crt-math-shim/target/
