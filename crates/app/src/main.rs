@@ -1117,6 +1117,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     log::error!("open stream play failed: {e}");
                     return;
                 }
+                // Accepted (scheme-addressed: exempt from the timeout, kept in the
+                // bookkeeping).
+                LOAD_WATCHDOG.lock().unwrap().accept(
+                    vfm_core::PendingLoad::new(PathBuf::from(url), "stream"),
+                    Instant::now(),
+                );
             } else {
                 if let Err(e) = swap_media(&instance_arc, &p, &entry.path) {
                     log::error!("open media failed: {e}");
@@ -4562,6 +4568,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .map_err(|e| e.to_string())?;
                         player.set_media(&media);
                         player.play().map_err(|e| e.to_string())?;
+                        // Accepted local load: arm the watchdog (P0 - a silent
+                        // black screen without it).
+                        LOAD_WATCHDOG.lock().unwrap().accept(
+                            vfm_core::PendingLoad::new(first.path.clone(), first.title.clone()),
+                            Instant::now(),
+                        );
                         *current.lock().unwrap() = first.path.clone();
                         apply_preset_for_path(&preset_db, &ui_w, &player, &subtitles, &first.path);
                         let label = first.title.clone();
@@ -4605,6 +4617,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .map_err(|e| e.to_string())?;
                     player.set_media(&media);
                     player.play().map_err(|e| e.to_string())?;
+                    // Accepted (scheme-addressed: exempt from the timeout).
+                    LOAD_WATCHDOG.lock().unwrap().accept(
+                        vfm_core::PendingLoad::new(PathBuf::from(url.clone()), "stream"),
+                        Instant::now(),
+                    );
                     *current.lock().unwrap() = PathBuf::from(format!("stream:{url}"));
                     let label = url.clone();
                     if let Some(u) = ui_w.upgrade() {
@@ -5043,6 +5060,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 let generation = OPEN_GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
                 if let Some(path) = initial.clone() {
+                    // Accepted initial load: arm the watchdog (P0).
+                    LOAD_WATCHDOG.lock().unwrap().accept(
+                        vfm_core::PendingLoad::new(path.clone(), filename_label(&path)),
+                        Instant::now(),
+                    );
                     align_video_to_source(
                         Arc::clone(&instance),
                         Arc::clone(&player),
