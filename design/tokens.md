@@ -12,23 +12,23 @@
 | Token | Hex | Source / usage |
 |---|---|---|
 | `bg.base` | `#0E0E0E` | Dominant app background (Player-1, Settings) |
-| `bg.surface` | `#181818` | Panels, sidebar rows, context menu surface |
+| `bg.surface` | `#1F1F1F` | Panels, sidebar rows, context menu surface |
 | `bg.elevated` | `#1B1B1B` | Cards, raised surfaces |
 | `bg.control` | `#090909` | Player control bar strip |
-| `bg.video` | `#2D2B29` | Neutral video-stage backdrop |
+| `bg.video` | `#222222` | Neutral video-stage backdrop |
 | `bg.overlay` | `#000000CC` | 80% translucent overlay behind HUD |
-| `text.primary` | `#FFFFFF` | Headings, active labels |
-| `text.body` | `#E0E0E0` | Body text on dark surfaces |
+| `text.primary` | `#EAEAEA` | Headings, active labels |
+| `text.body` | `#EAEAEA` | Body text on dark surfaces |
 | `text.secondary` | `#8F8F8F` | Secondary labels, inactive icons |
-| `text.muted` | `#CCCCCC` | De-emphasized metadata |
+| `text.muted` | `#C6C6C6` | De-emphasized metadata |
 | `accent.default` | `#D37918` | Primary amber accent (play, seek, focus) |
 | `accent.hover` | `#E08A2A` | Accent hover |
 | `accent.pressed` | `#B86310` | Accent pressed |
 | `accent.soft` | `#371F06` | Accent tint / selected row wash |
 | `text.on-accent` | `#0B0B0B` | Text over accent buttons |
 | `danger` | `#AB261D` | Error, destructive actions |
-| `border.subtle` | `#2B2927` | Dividers on video-stage surfaces |
-| `border.default` | `#404040` | Input borders |
+| `border.subtle` | `#222222` | Dividers on video-stage surfaces |
+| `border.default` | `#373737` | Input borders |
 | `volume.fill` | `#7BA213` | Volume cone fill (sampled from Player.png) |
 | `focus.ring` | `#D37918` | 2px keyboard focus ring |
 
@@ -39,11 +39,11 @@ remains the sampled Figma source. The accent is shared and changeable at runtime
 
 | Token | Hex | Usage |
 |---|---|---|
-| `bg.base` | `#F7F7F7` | Light app background |
-| `bg.surface` | `#FFFFFF` | Panels, cards, menus |
-| `bg.elevated` | `#FFFFFF` | Raised surfaces |
-| `bg.control` | `#EFEFEF` | Control bar strip |
-| `bg.video` | `#D9D7D4` | Neutral video-stage backdrop |
+| `bg.base` | `#EDEDED` | Light app background |
+| `bg.surface` | `#DDDDDD` | Panels, cards, menus |
+| `bg.elevated` | `#D5D5D5` | Raised surfaces |
+| `bg.control` | `#B3B3B3` | Control bar strip |
+| `bg.video` | `#D5D5D5` | Neutral video-stage backdrop |
 | `bg.overlay` | `#FFFFFFD9` | Light translucent overlay behind HUD |
 | `text.primary` | `#111111` | Headings, active labels |
 | `text.body` | `#2B2B2B` | Body text |
