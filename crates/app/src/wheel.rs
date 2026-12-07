@@ -32,7 +32,7 @@
 
 use std::cell::RefCell;
 use std::ffi::{c_int, c_void};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 /// `WM_MOUSEWHEEL` — vertical wheel, `HIWORD(wparam)` is the signed delta.
 const WM_MOUSEWHEEL: u32 = 0x020A;
@@ -127,6 +127,10 @@ impl WheelHook {
         // change or remove its own procedure without invalidating anything we
         // would otherwise have to restore.
         let installed =
+        // SAFETY: `hwnd` is a live comctl32 window handle at this point (checked by
+        // the caller), the subclass id is unique to this module, and the instance
+        // data is unused. SetWindowSubclass keeps its own per-window dispatch
+        // table, so installing never touches GWLP_WNDPROC.
             unsafe { SetWindowSubclass(hwnd, wheel_subclass_proc, WHEEL_SUBCLASS_ID, 0) };
         if installed == 0 {
             ON_WHEEL.with(|slot| *slot.borrow_mut() = None);
@@ -248,10 +252,10 @@ unsafe extern "system" fn wheel_subclass_proc(
     // an `extern "system"` boundary.
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         ON_WHEEL.with(|slot| {
-            if let Some(handler) = slot.borrow().as_ref()
-                && notches != 0
-            {
-                handler(notches);
+            if let Some(handler) = slot.borrow().as_ref() {
+                if notches != 0 {
+                    handler(notches);
+                }
             }
         })
     }));
@@ -271,7 +275,11 @@ unsafe extern "system" fn wheel_subclass_proc(
 /// `-1` is *not* false — it is a non-zero `BOOL`, i.e. TRUE, which made the
 /// cursor counter climb forever and froze the UI thread in fullscreen.
 fn cursor_step(visible: bool) -> c_int {
-    if visible { 1 } else { 0 }
+    if visible {
+        1
+    } else {
+        0
+    }
 }
 
 /// Show or hide the pointer for this thread's windows.

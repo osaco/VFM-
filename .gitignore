@@ -39,3 +39,4 @@ Thumbs.db
 /testdata/*-profile/
 /work/
 tools/crt-math-shim/target/
+third_party/

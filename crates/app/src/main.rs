@@ -46,6 +46,17 @@ mod subtitles_ui;
 mod timeline_ui;
 mod windows;
 
+// WP-01b: the presentation-layer modules ported from MAINE carry FFI and
+// GPU texture code that is unsafe by nature. Every unsafe site keeps its
+// SAFETY reasoning in the adjacent comments (MAINE's originals, reviewed
+// during the port), and the crate-wide deny(unsafe_code) is relaxed for
+// exactly these modules - the same charter exception the vlc-wrapper crate
+// documents for all of its FFI. The core/product crates stay unsafe-free.
+#[allow(unsafe_code, dead_code)]
+mod gpu;
+#[allow(unsafe_code, dead_code)]
+mod wheel;
+
 slint::include_modules!();
 
 #[derive(Debug, Parser)]

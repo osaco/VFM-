@@ -192,6 +192,18 @@ pub struct VlcApi {
         *mut c_void,
     ),
     pub video_set_format: unsafe extern "C" fn(*mut c_void, *const c_char, u32, u32, u32),
+    pub video_set_format_callbacks: unsafe extern "C" fn(
+        *mut c_void,
+        unsafe extern "C" fn(
+            *mut *mut c_void,
+            *mut c_char,
+            *mut u32,
+            *mut u32,
+            *mut u32,
+            *mut u32,
+        ) -> u32,
+        unsafe extern "C" fn(*mut *mut c_void),
+    ),
     pub video_get_size: unsafe extern "C" fn(*mut c_void, u32, *mut u32, *mut u32) -> c_int,
 }
 
@@ -508,6 +520,21 @@ impl VlcApi {
             video_set_format: sym!(
                 b"libvlc_video_set_format\0",
                 unsafe extern "C" fn(*mut c_void, *const c_char, u32, u32, u32)
+            ),
+            video_set_format_callbacks: sym!(
+                b"libvlc_video_set_format_callbacks\0",
+                unsafe extern "C" fn(
+                    *mut c_void,
+                    unsafe extern "C" fn(
+                        *mut *mut c_void,
+                        *mut c_char,
+                        *mut u32,
+                        *mut u32,
+                        *mut u32,
+                        *mut u32,
+                    ) -> u32,
+                    unsafe extern "C" fn(*mut *mut c_void),
+                )
             ),
             video_get_size: sym!(
                 b"libvlc_video_get_size\0",

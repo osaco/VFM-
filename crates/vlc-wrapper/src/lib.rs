@@ -16,6 +16,11 @@ use events::{EventHub, PlayerEvent};
 use loader::VlcPaths;
 use sys::VlcApi;
 pub use video::{swizzle_rgba, FrameSwap, PixelFormat};
+pub mod video_gpu;
+pub use video_gpu::{
+    FrameCounters as GpuFrameCounters, FrameLease, NegotiatedFormat as GpuNegotiatedFormat,
+    PlaneFormat as GpuPlaneFormat, VideoFrames,
+};
 
 /// One audio output device as libVLC sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,6 +213,7 @@ impl Instance {
             handle: h,
             api: Arc::clone(&self.api),
             frames: Mutex::new(None),
+            video_gpu_bridge: None,
             events: None,
         })
     }
@@ -274,6 +280,7 @@ impl Media {
             handle: h,
             api: Arc::clone(&self.api),
             frames: Mutex::new(None),
+            video_gpu_bridge: None,
             events: None,
         })
     }
@@ -541,6 +548,7 @@ pub struct MediaPlayer {
     /// The live frame bridge. Behind a `Mutex` so a new file can re-arm the pipeline with its
     /// own dimensions through `&self` — the shell shares the player as an `Arc`.
     frames: Mutex<Option<Arc<FrameSwap>>>,
+    video_gpu_bridge: Option<Box<video_gpu::VideoBridge>>,
     events: Option<EventHub>,
 }
 
@@ -617,6 +625,17 @@ impl MediaPlayer {
         }
         *self.frames.lock().unwrap() = Some(frames);
         Ok(true)
+    }
+
+    /// Install the GPU-frame vmem bridge (WP-01b): the format callback negotiates
+    /// the SOURCE size and the planes feed a VideoFrames ring a wgpu converter
+    /// consumes. Must be called before play(), instead of
+    /// enable_video_callbacks. Returns the ring handle the converter owns.
+    pub fn set_video_frames_gpu(&mut self, frames: video_gpu::VideoFrames) -> Result<(), VlcError> {
+        let bridge = video_gpu::VideoBridge::new(frames);
+        video_gpu::install(&self.api, self.handle, &bridge);
+        self.video_gpu_bridge = Some(bridge);
+        Ok(())
     }
 
     /// Attach typed libVLC events. The receiver is intended for the controller/UI thread.
