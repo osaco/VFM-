@@ -133,7 +133,16 @@ pub fn rows_filtered(config: &HotkeyConfig, language: Language, query: &str) -> 
                     .find(|b| b.action == *action)
                     .map(|b| b.key.to_lowercase())
                     .unwrap_or_default();
-                label.contains(&needle) || combo.contains(&needle)
+                // MAINE's search matched the canonical (English) action name
+                // regardless of the UI language; 2HY matched only the
+                // translated label, so an English query went dead in an
+                // Arabic UI. Restore the canonical match as a third field:
+                // the current-language label stays searchable (D-17b: Arabic
+                // searches in Arabic), and the canonical English name works
+                // in any UI language. Asymmetry kept from MAINE: the other
+                // language's translated label is not searched.
+                let canonical = translate(Language::En, label_key(*action)).to_lowercase();
+                label.contains(&needle) || combo.contains(&needle) || canonical.contains(&needle)
             })
             .collect();
         if matched.is_empty() {
@@ -422,6 +431,25 @@ mod tests {
         );
         assert!(rows_filtered(&config, en(), "nothing-matches-this").is_empty());
         assert_eq!(rows_filtered(&config, en(), "").len(), Action::all().len());
+    }
+
+    #[test]
+    fn the_canonical_english_name_matches_in_any_ui_language() {
+        let config = HotkeyConfig::default();
+        // MAINE's semantic: the canonical (English) action name stays
+        // searchable regardless of the UI language. In the Arabic UI an
+        // English query must still find the bookmark action.
+        let ar = rows_filtered(&config, Language::Ar, "bookmark");
+        assert!(ar
+            .iter()
+            .any(|r| r.action == action_index(Action::Bookmark)));
+        // And the Arabic label still matches in the Arabic UI (D-17b: Arabic
+        // searches in Arabic) — the full translated label finds its action.
+        let ar_label = translate(Language::Ar, label_key(Action::Bookmark)).to_lowercase();
+        assert!(!ar_label.is_empty());
+        assert!(rows_filtered(&config, Language::Ar, &ar_label)
+            .iter()
+            .any(|r| r.action == action_index(Action::Bookmark)));
     }
 
     fn en() -> Language {
