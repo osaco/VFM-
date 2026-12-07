@@ -19,6 +19,7 @@ pub mod pointer;
 pub mod presets;
 pub mod progress;
 pub mod queue;
+pub mod scale;
 pub mod seek_thumbs;
 pub mod settings;
 pub mod settings_schema;
