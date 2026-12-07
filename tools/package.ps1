@@ -28,13 +28,14 @@ if (-not $SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 }
 
-# Either build directory may hold the newest binary (see install.ps1).
-$exe = @(
-    (Join-Path $root "target\$Configuration\VFM.exe"),
-    (Join-Path $root "target2\$Configuration\VFM.exe")
-) | Where-Object { Test-Path $_ } |
-    Sort-Object { (Get-Item $_).LastWriteTime } -Descending |
-    Select-Object -First 1
+# ONE resolved build directory (port row 1). The old "newest of target\ or
+# target2\" pick was ambiguous AND looked in the wrong place: cargo builds
+# into the .cargo/config.toml target-dir (D:/vfm-build/vfm-2hy), not <repo>\target.
+# Get-ResolvedTargetDir honors CARGO_TARGET_DIR > config target-dir and
+# FAIL-CLOSES on junctions (VFM-012/017).
+. (Join-Path $PSScriptRoot "resolve-target.ps1")
+$targetDir = Get-ResolvedTargetDir
+$exe = Join-Path $targetDir "$Configuration\VFM.exe"
 
 if (-not (Test-Path $exe)) { throw "missing $exe" }
 if (-not (Test-Path $libvlc)) { throw "missing libVLC runtime in vendor\libvlc" }
