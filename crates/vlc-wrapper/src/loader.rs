@@ -10,7 +10,6 @@
 /// collected and the error names the FIRST failing candidate's missing files
 /// (fail-fast) plus the remaining candidates, instead of only the last
 /// candidate's reason (the old `last_reason` overwrite masked the real cause).
-
 use std::env;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -74,24 +73,20 @@ impl VlcPaths {
         for dir in candidates {
             let missing = missing_runtime_files(&dir);
             if missing.is_empty() {
+                let core_dll = dir.join("libvlccore.dll");
+                let lib_dll = dir.join("libvlc.dll");
+                let plugins = dir.join("plugins");
                 // SAFETY: set_var is safe here; the spike is single-threaded at startup.
-                unsafe { env::set_var("VLC_PLUGIN_PATH", &dir.join("plugins")) };
+                unsafe { env::set_var("VLC_PLUGIN_PATH", &plugins) };
                 return Ok(Self {
                     dir,
-                    core_dll: dir.join("libvlccore.dll"),
-                    lib_dll: dir.join("libvlc.dll"),
-                    plugins: dir.join("plugins"),
+                    core_dll,
+                    lib_dll,
+                    plugins,
                 });
             }
-            let names: Vec<String> = missing
-                .iter()
-                .map(|p| p.display().to_string())
-                .collect();
-            failures.push(format!(
-                "{}: missing {}",
-                dir.display(),
-                names.join(", ")
-            ));
+            let names: Vec<String> = missing.iter().map(|p| p.display().to_string()).collect();
+            failures.push(format!("{}: missing {}", dir.display(), names.join(", ")));
         }
         let first = failures
             .first()
@@ -124,6 +119,13 @@ pub fn plugin_path_var() -> Option<OsString> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn current_exe_dir_is_absolute_or_dot() {
+        let d = current_exe_dir();
+        assert!(d.is_absolute() || d == Path::new("."));
+    }
+
     use std::sync::atomic::{AtomicU32, Ordering};
 
     fn unique_tmp(tag: &str) -> PathBuf {
@@ -165,7 +167,10 @@ mod tests {
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, vec!["libvlccore.dll".to_string(), "plugins".to_string()]);
+        assert_eq!(
+            names,
+            vec!["libvlccore.dll".to_string(), "plugins".to_string()]
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
