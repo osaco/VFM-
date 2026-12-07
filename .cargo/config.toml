@@ -17,5 +17,5 @@ SQLITE3_INCLUDE_DIR = "D:/تجاربي/VFM unified/vendor/sqlite/include"
 target-dir = "C:/vfm-build/vfm-unified-target"
 
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "link-arg=D:/تجاربي/VFM unified/tools/crt-math-shim/target/release/crt_math_shim.lib", "-C", "link-arg=/LIBPATH:D:/تجاربي/VFM unified/third_party/windows-sdk-x64/c/um/x64",
- "-C", "link-arg=/LIBPATH:C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/VC/Tools/MSVC/14.44.35207/lib/onecore/x64"]
+rustflags = ["-C", "link-arg=D:/تجاربي/VFM unified/tools/crt-math-shim/target/release/crt_math_shim.lib",
+ ]

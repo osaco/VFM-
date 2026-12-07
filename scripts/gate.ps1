@@ -32,6 +32,17 @@ foreach ($line in (Get-Content -LiteralPath $sdkManifest)) {
 if ($bad -gt 0) { throw "SDK import libs failed verification: $bad of $checked" }
 Write-Host "gate: SDK import libs verified ($checked files)"
 
+# --- the MSVC/SDK link environment (the MAINE build-local.ps1 pattern) ---
+# The CRT and the SDK import libraries are out-of-tree; the real MSVC
+# link.exe resolves them through LIB (rust-lld cannot pull the static CRT
+# startup helpers like __chkstk from an archive that is not on its line).
+$sdkRoot = Join-Path $root "third_party\windows-sdk-x64"
+$vcRoot = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC"
+$vc = Get-ChildItem -LiteralPath $vcRoot -Directory | Sort-Object Name -Descending | Select-Object -First 1
+$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER = Join-Path $vc.FullName 'bin\Hostx64\x64\link.exe'
+$env:LIB = (Join-Path $sdkRoot 'c\ucrt\x64') + ';' + (Join-Path $sdkRoot 'c\um\x64') + ';' + (Join-Path $vc.FullName 'lib\x64')
+Write-Host "gate: link env ready (linker=$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER)"
+
 Set-Location $root
 cargo fmt --all -- --check
 if ($LASTEXITCODE -ne 0) { cargo fmt --all; cargo fmt --all -- --check }

@@ -53,8 +53,6 @@ mod windows;
 // exactly these modules - the same charter exception the vlc-wrapper crate
 // documents for all of its FFI. The core/product crates stay unsafe-free.
 #[allow(unsafe_code, dead_code)]
-mod gpu;
-#[allow(unsafe_code, dead_code)]
 mod wheel;
 
 slint::include_modules!();
