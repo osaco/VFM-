@@ -46,8 +46,12 @@ $env:LIB = (Join-Path $sdkRoot 'c\ucrt\x64') + ';' + (Join-Path $sdkRoot 'c\um\x
 Write-Host "gate: link env ready (linker=$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER)"
 
 Set-Location $root
+python tools/generate_theme.py --check
+if ($LASTEXITCODE -ne 0) { exit 1 }
 cargo fmt --all -- --check
-if ($LASTEXITCODE -ne 0) { cargo fmt --all; cargo fmt --all -- --check }
+if ($LASTEXITCODE -ne 0) { cargo fmt --all; python tools/generate_theme.py --check
+if ($LASTEXITCODE -ne 0) { exit 1 }
+cargo fmt --all -- --check }
 if ($LASTEXITCODE -ne 0) { exit 1 }
 cargo clippy --locked --release --workspace --all-targets -j 1 -- -D warnings
 if ($LASTEXITCODE -ne 0) { exit 1 }

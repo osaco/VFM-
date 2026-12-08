@@ -89,12 +89,14 @@ export component OnboardingWindow inherits Window {
                 border-width: i == root.theme-index ? 2px : Theme.border-width;
                 border-color: i == root.theme-index ? Theme.accent : Theme.border-default;
                 // 0 = System, 1 = Dark, 2 = Light: each card previews the theme it selects.
-                background: i == 1 ? #0E0E0E : (i == 2 ? #F7F7F7 : Theme.bg-surface);
+                // content, not theme: the onboarding step depicts both app themes.
+        background: i == 1 ? #0E0E0E : (i == 2 ? #F7F7F7 : Theme.bg-surface);
                 VerticalLayout {
                     alignment: center;
                     Text {
                         text: label;
-                        color: i == 1 ? #FFFFFF : (i == 2 ? #111111 : Theme.text-primary);
+                        // content, not theme.
+        color: i == 1 ? #FFFFFF : (i == 2 ? #111111 : Theme.text-primary);
                         font-family: Theme.font;
                         font-size: Theme.text-3;
                         horizontal-alignment: center;

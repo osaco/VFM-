@@ -65,7 +65,7 @@ component Switch inherits Rectangle {
         width: self.height;
         height: root.height - Theme.space-2;
         border-radius: Theme.radius-pill;
-        background: root.checked ? #FFFFFF : Theme.text-primary;
+        background: root.checked ? Theme.toggle-on-bg : Theme.text-primary;
     }
 
     touch := TouchArea {

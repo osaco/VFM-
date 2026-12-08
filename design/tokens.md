@@ -27,6 +27,9 @@
 | `accent.soft` | `#371F06` | Accent tint / selected row wash |
 | `text.on-accent` | `#0B0B0B` | Text over accent buttons |
 | `danger` | `#AB261D` | Error, destructive actions |
+| `toggle.on-bg` | `#FFFFFF` | Toggle checked pill (the design's white toggle) |
+| `seek.ripple-bg` | `#00000059` | Seek double-click feedback bubble |
+| `scrim.strong` | `#000000A6` | Strong scrim behind modal surfaces |
 | `border.subtle` | `#222222` | Dividers on video-stage surfaces |
 | `border.default` | `#373737` | Input borders |
 | `volume.fill` | `#7BA213` | Volume cone fill (sampled from Player.png) |

@@ -360,6 +360,7 @@ export component RightSidebar inherits Rectangle {
     /// Index 0 is "as authored"; the other entries are the fonts the app registers.
     in property <[string]> subtitle-font-options: ["Auto", "Inter", "Noto Sans Arabic"];
     /// Text/outline swatches. Index 0 means "keep the subtitle's own colour".
+    // content, not theme: the user-facing subtitle color choices.
     in property <[color]> subtitle-colors: [transparent, #FFFFFF, #000000, #FFE066, #4DD2FF, #7BED9F, #FF9FF3, #FFB366];
     // Panel-local collapse state: a view preference, never part of the snapshot.
     property <bool> defaults-open: true;

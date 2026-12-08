@@ -84,7 +84,9 @@ export component PlayerWindow inherits Window {
     in-out property <bool> click-pause: true;
     in-out property <int> double-click-action: 0; // 0 fullscreen, 1 play
     in-out property <int> wheel-action: 0;        // 0 volume, 1 seek
+    // content, not theme: the user-facing subtitle appearance.
     in-out property <color> subtitle-color: #FFFFFF;
+    // content, not theme.
     in-out property <color> subtitle-outline-color: #000000;
     in-out property <float> subtitle-position: 0.1; // 0 bottom .. 1 top
     /// Font family pushed from the session's Appearance choice; the overlay uses it.
@@ -681,9 +683,10 @@ export component PlayerWindow inherits Window {
             y: parent.height / 2 - 34px;
             width: 68px; height: 68px;
             border-radius: Theme.radius-pill;
-            background: #00000059;
+            background: Theme.seek-ripple-bg;
             Text {
                 text: root.ripple-text;
+            // content, not theme: white label over the black ripple.
                 color: #FFFFFF;
                 font-family: Theme.font;
                 font-size: Theme.text-2;
@@ -1335,7 +1338,7 @@ export component PlayerWindow inherits Window {
         // ---------- OpenSubtitles search (Phase 7) ----------
         if root.subs-dialog-show: Rectangle {
             width: 100%; height: 100%;
-            background: #000000A6;
+            background: Theme.scrim-strong;
             z: 40;
             TouchArea { width: 100%; height: 100%; clicked => { root.subs-action("close", -1); } }
             Rectangle {
