@@ -384,7 +384,36 @@ fullscreen captures are committed as `docs/compare/phase-11-fullscreen-*.png`.
 | 7 | Minimum size | Drag the window as small as it goes | Stops at 640x360; controls stay reachable | Manual |
 | 8 | F11 does nothing | Press F11 | No fullscreen change (the shipped binding is F) | Manual |
 
+## 4k. Phase 12 / WP-04: popovers and context menus
 
+Automated coverage: `crates/app/src/menus.rs` holds every menu as one table (labels, icons,
+shortcuts) and the tests below prove a context can only show what it can really do.
+
+| Test | What it proves |
+|---|---|
+| `contexts_offer_only_their_own_items` | A file row, a stream row, the browser body and the player never share one list (G-17) |
+| `every_menu_row_resolves_to_an_action_of_its_own_menu` | Every visible row resolves to an action of its own menu; one-past-the-end resolves to nothing |
+| `stream_and_file_rows_get_different_menus` | A `stream:` row shows no Pin/Show-in-folder; a local file does |
+| `show_in_folder_is_a_file_row_action_only` | The Explorer reveal is only reachable from a file row |
+| `every_context_menu_is_labelled_and_illustrated` | Both languages, all contexts: same number of labels and icons, none empty |
+| `every_offered_icon_exists` | Every icon a menu can load is on disk |
+
+Manual / Windows checks:
+
+| # | Check | How | Expected | Status |
+|---|---|---|---|---|
+| 1 | File row menu | Right-click a local video in the library | Play now / Add to queue / Pin to top (or Unpin) / Show in file explorer / Customize — every row acts | Manual |
+| 2 | Stream row menu | Right-click a network stream row | No Pin, no Show-in-folder (a stream has no folder); Play now opens the stream | Manual |
+| 3 | Browser menu | Right-click empty library space | Open file(s)… / Add folder / Add network stream / Settings / Customize only | Manual |
+| 4 | Player menu | Right-click the video, and the top-bar menu button | The same 15 rows in the shipped order with their shortcuts (`design/right-click menu.png`) | Manual |
+| 5 | Show in Explorer | File row → Show in file explorer | Explorer opens with that file selected | Manual |
+| 6 | Pin round-trip | File row → Pin to top, then reopen the menu | The label becomes Unpin, the row moves up, and the choice survives a restart | Unit-tested + Manual |
+| 7 | Keyboard open | Focus a library row, press Shift+F10 or the Menu key | That row's menu opens anchored under it | Manual |
+| 8 | Keyboard navigation | With a menu open: Down, Up, Enter | Highlight moves, Enter runs the highlighted row | Manual |
+| 9 | Keyboard close | Esc, or the Menu key again | Menu closes, nothing runs | Manual |
+| 10 | Player menu from the keyboard | Press the Menu key in the player | Player menu opens; Esc returns focus to the video | Manual |
+| 11 | RTL anchors | Switch to Arabic, open the subtitle and audio popovers | Both hang from their right-hand bar icons, mirrored | Screenshot `docs/compare/wp04-*.png` |
+| 12 | No dead rows | Open every menu in both languages | No row is present-but-inert; the menus that would need playlists/folders are absent, not faked | Manual |
 
 1. Never call libVLC from a video or event callback; callbacks only swap buffers or `try_send` an `i32` event type.
 2. Never block the UI thread on libVLC state queries; presenters coalesce uploads via `invoke_from_event_loop`.
