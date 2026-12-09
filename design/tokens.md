@@ -94,6 +94,10 @@ derived from the 4px spacing grid above and the Figma control-bar proportions.
 | `seek.thumb-width` | `8px` | Seek playhead thumb |
 | `player.topbar-height` | `40px` | Custom title bar |
 | `player.bottombar-height` | `54px` | Player control strip |
+| `player.rail-compact-width` | `50px` | In-player library navigation rail |
+| `player.rail-expanded-width` | `230px` | Expanded in-player navigation rail |
+| `player.rail-row-height` | `46px` | In-player navigation target height |
+| `player.library-panel-width` | `720px` | In-player library panel |
 | `player.icon-button` | `42px` | Control-strip icon hit target |
 | `player.play-width` | `54px` | Enlarged play button |
 | `player.play-height` | `28px` | Enlarged play button |

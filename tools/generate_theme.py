@@ -26,7 +26,9 @@ METRIC_ORDER = [
     "icon-size-sm", "icon-size-md", "icon-size-lg",
     "border-width", "focus-width", "track-height", "seek-height",
     "seek-fill-height", "seek-thumb-width",
-    "player-topbar-height", "player-bottombar-height", "player-icon-button",
+    "player-topbar-height", "player-bottombar-height", "player-rail-compact-width",
+    "player-rail-expanded-width", "player-rail-row-height", "player-library-panel-width",
+    "player-icon-button",
     "player-play-width", "player-play-height",
     "volume-cone-width", "volume-cone-height",
     "menu-width", "menu-row-height", "dialog-width",
@@ -90,6 +92,8 @@ def parse_tokens() -> dict[str, dict[str, str]]:
 def color_pair(tokens: dict[str, dict[str, str]], name: str) -> str:
     dark = tokens["dark"][name]
     light = tokens["light"].get(name, dark)
+    if light == dark:
+        return dark  # one value: an identical pair would render mode == 1 ? X : X
     return f"mode == 1 ? {light} : {dark}"
 
 
