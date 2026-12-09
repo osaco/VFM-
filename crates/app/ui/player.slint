@@ -10,13 +10,53 @@ import {
     Keys, VfmButton, VfmIconButton, VfmSeekBar, VfmVolumeCone, VfmContextMenu, VfmTooltip,
     VfmTextField,
 } from "components.slint";
-import { QueuePanel, QueueRow } from "library.slint";
+import { LibraryPanel, MediaRow, QueuePanel, QueueRow } from "library.slint";
 import { EqBandRow, MetadataRow, PresetRow, RightSidebar, SidebarState, TimelineRow } from "sidebar.slint";
 
 /// One OpenSubtitles search result.
 export struct SubtitleHitRow {
     title: string,
     meta: string,
+}
+
+// WP-02c: icon + label row for the library rail (MAINE main_window.slint:294,
+// adapted to the 2HY theme token names).
+component RailRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> compact;
+    in property <bool> muted: false;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: Theme.player-rail-row-height;
+    border-radius: Theme.radius-sm;
+    background: root.active ? Theme.accent-soft : (touch.has-hover ? Theme.bg-elevated : transparent);
+
+    Image {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: Theme.icon-size-md;
+        height: Theme.icon-size-md;
+        source: root.icon;
+        colorize: root.active ? Theme.accent : (root.muted ? Theme.text-muted : Theme.text-secondary);
+    }
+
+    if !root.compact: Text {
+        x: Theme.player-rail-row-height;
+        width: parent.width - Theme.player-rail-row-height - Theme.space-2;
+        height: parent.height;
+        text: root.label;
+        color: root.active ? Theme.accent : (root.muted ? Theme.text-muted : Theme.text-secondary);
+        font-size: Theme.text-2;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
 }
 
 export component PlayerWindow inherits Window {
@@ -72,6 +112,57 @@ export component PlayerWindow inherits Window {
     in-out property <bool> osd-show: false;
     in-out property <length> context-x: 0px;
     in-out property <length> context-y: 0px;
+
+    // WP-02c: the library rail (the P1 structure). 50px compact, hover-expands
+    // to 230px; hidden with the chrome (hide-ui). The labels are the i18n
+    // translations set from Rust; the section switching lands with WP-03's
+    // in-player library panel.
+    in-out property <bool> rail-expanded: false;
+    in-out property <int> library-section-index: 0;
+    in-out property <bool> library-panel-show: false;
+    in-out property <[MediaRow]> library-rows;
+    in-out property <[string]> library-sidebar-items: [
+        Strings.s_library_home, Strings.s_library_videos, Strings.s_library_music,
+        Strings.s_library_network, Strings.s_library_playlists, Strings.s_library_recent,
+        Strings.s_library_pinned, Strings.s_library_folders,
+    ];
+    in-out property <[string]> library-sort-options;
+    in-out property <int> library-sort-index: 0;
+    in-out property <string> library-breadcrumb: Strings.s_library_home;
+    in-out property <string> library-search-text;
+    in-out property <bool> library-scanning: false;
+    in-out property <bool> library-show-network-form: false;
+    in-out property <int> library-input-mode: 0;
+    in-out property <string> library-network-url;
+    in-out property <int> library-view-mode: 1;
+    in-out property <int> library-selected-index: -1;
+    in-out property <int> library-sidebar-index: 0;
+    in-out property <bool> library-can-go-back: false;
+    in-out property <bool> library-can-go-forward: false;
+    in-out property <bool> library-focus-search: false;
+    out property <bool> library-search-focused: library-panel.search-focused;
+    in-out property <string> rail-label-home;
+    in-out property <string> rail-label-videos;
+    in-out property <string> rail-label-music;
+    in-out property <string> rail-label-network;
+    in-out property <string> rail-label-playlists;
+    in-out property <string> rail-label-recent;
+    in-out property <string> rail-label-add;
+    in-out property <string> rail-label-settings;
+    callback rail-section(int);
+    callback library-open-row(int);
+    callback library-add-to-queue(int);
+    callback library-back();
+    callback library-forward();
+    callback library-sidebar-clicked(int);
+    callback library-sort-changed(int);
+    callback library-view-changed(int);
+    callback library-add-folder();
+    callback library-add-file();
+    callback library-submit-path(string);
+    callback library-pin-row(int);
+    callback library-search-changed(string);
+    callback library-close-panel();
 
     // Phase 5 subtitle renderer state (driven from core::SubtitleSession).
     in-out property <string> subtitle-text;
@@ -212,36 +303,18 @@ export component PlayerWindow inherits Window {
     function mx(x: length, w: length) -> length {
         return Theme.rtl ? root.width - x - w : x;
     }
+    // A popover hangs from its bar icon: left-aligned under a left-side icon, right-aligned
+    // under a right-side icon, and always flipped with the reading direction.
+    function popover-x(anchor-x: length, w: length) -> length {
+        return root.mx(anchor-x - w + root.icon-slot, w);
+    }
 
-    property <[string]> context-items: [
-        Strings.s_action_play, Strings.s_action_stop, Strings.s_action_previous_item,
-        Strings.s_action_next_item, Strings.s_action_snapshot, Strings.s_menu_hide_ui,
-        Strings.s_settings_playback, Strings.s_action_video, Strings.s_action_audio,
-        Strings.s_action_subtitles, Strings.s_action_more_settings, Strings.s_action_playlist,
-        Strings.s_action_open_media, Strings.s_customize_title, Strings.s_menu_quit,
-    ];
-    property <[string]> context-shortcuts: [
-        Strings.s_shortcut_play, Strings.s_shortcut_stop, Strings.s_shortcut_previous,
-        Strings.s_shortcut_next, Strings.s_shortcut_record, Strings.s_shortcut_hide_ui,
-        "", "", "", "", "", "", "", "", Strings.s_shortcut_quit,
-    ];
-    property <[image]> context-icons: [
-        @image-url("../../../assets/icons/menu/play.svg"),
-        @image-url("../../../assets/icons/menu/stop.svg"),
-        @image-url("../../../assets/icons/menu/previous.svg"),
-        @image-url("../../../assets/icons/menu/next.svg"),
-        @image-url("../../../assets/icons/menu/snapshot.svg"),
-        @image-url("../../../assets/icons/menu/hide-ui.svg"),
-        @image-url("../../../assets/icons/menu/playback.svg"),
-        @image-url("../../../assets/icons/menu/video.svg"),
-        @image-url("../../../assets/icons/menu/audio.svg"),
-        @image-url("../../../assets/icons/menu/subtitles.svg"),
-        @image-url("../../../assets/icons/menu/settings.svg"),
-        @image-url("../../../assets/icons/menu/playlists.svg"),
-        @image-url("../../../assets/icons/menu/browse.svg"),
-        @image-url("../../../assets/icons/menu/settings.svg"),
-        @image-url("../../../assets/icons/menu/close.svg"),
-    ];
+    // Slint only generates setters for non-private properties, hence 'in-out' here.
+    // The player context menu is pushed by Rust from one table (src/menus.rs) so the rows,
+    // their shortcuts and their icons can never disagree with the actions they perform.
+    in-out property <[string]> context-items;
+    in-out property <[string]> context-shortcuts;
+    in-out property <[image]> context-icons;
 
     callback toggle-play();
     callback stop-playback();
@@ -260,6 +333,10 @@ export component PlayerWindow inherits Window {
     callback open-library();
     callback open-media-dialog();
     callback queue-play-at(int);
+    callback queue-confirm-clear();
+    callback queue-row-action(int, int);
+    in-out property <bool> queue-confirm-open: false;
+    in-out property <int> queue-menu-row: -1;
     callback queue-remove-at(int);
     callback queue-move(int, int);
     callback queue-clear();
@@ -337,7 +414,9 @@ export component PlayerWindow inherits Window {
         }
     }
     function dismiss-transient() {
+        // Keys always come back to the router once nothing floats over the video.
         root.context-menu-show = false;
+        keys.focus();
         root.audio-popover-show = false;
         root.subtitle-popover-show = false;
         root.queue-show = false;
@@ -696,6 +775,169 @@ export component PlayerWindow inherits Window {
             }
         }
 
+        // ---------- WP-02c: the library rail (50px compact -> 230px hover) ----------
+        rail := Rectangle {
+            x: Theme.rtl ? root.width - self.width : 0;
+            y: 0;
+            width: root.rail-expanded ? Theme.player-rail-expanded-width : Theme.player-rail-compact-width;
+            height: 100%;
+            background: Theme.bg-elevated;
+            z: 29;
+            animate width { duration: Theme.motion-base; }
+            visible: root.chrome-visible && !root.chrome-hidden;
+
+            touch := TouchArea {
+                width: 100%;
+                height: 100%;
+                mouse-cursor: default;
+                changed has-hover => { root.rail-expanded = touch.has-hover; }
+            }
+
+            VerticalLayout {
+                padding-top: Theme.space-2;
+                padding-left: Theme.space-1;
+                padding-right: Theme.space-1;
+                spacing: 0px;
+
+                RailRow {
+                    compact: !root.rail-expanded;
+                    active: root.library-section-index == 0;
+                    icon: @image-url("icons/figma/home.png");
+                    label: root.rail-label-home;
+                    clicked => { root.rail-section(0); }
+                }
+                RailRow {
+                    compact: !root.rail-expanded;
+                    active: root.library-section-index == 1;
+                    icon: @image-url("icons/figma/videos.png");
+                    label: root.rail-label-videos;
+                    clicked => { root.rail-section(1); }
+                }
+                RailRow {
+                    compact: !root.rail-expanded;
+                    active: root.library-section-index == 2;
+                    icon: @image-url("icons/figma/music.png");
+                    label: root.rail-label-music;
+                    clicked => { root.rail-section(2); }
+                }
+                RailRow {
+                    compact: !root.rail-expanded;
+                    active: root.library-section-index == 3;
+                    icon: @image-url("icons/streaming.svg");
+                    label: root.rail-label-network;
+                    clicked => { root.rail-section(3); }
+                }
+                RailRow {
+                    compact: !root.rail-expanded;
+                    active: root.library-section-index == 4;
+                    icon: @image-url("icons/figma/playlist.png");
+                    label: root.rail-label-playlists;
+                    clicked => { root.rail-section(4); }
+                }
+                RailRow {
+                    compact: !root.rail-expanded;
+                    active: root.library-section-index == 5;
+                    icon: @image-url("icons/figma/recent.png");
+                    label: root.rail-label-recent;
+                    clicked => { root.rail-section(5); }
+                }
+
+                Rectangle { height: Theme.space-2; }
+
+                RailRow {
+                    compact: !root.rail-expanded;
+                    icon: @image-url("icons/figma/add.png");
+                    label: root.rail-label-add;
+                    muted: true;
+                    clicked => { root.open-media-dialog(); }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+
+                RailRow {
+                    compact: !root.rail-expanded;
+                    icon: @image-url("icons/figma/settings.png");
+                    label: root.rail-label-settings;
+                    muted: true;
+                    clicked => { root.toggle-settings(); }
+                }
+            }
+        }
+
+        // ---------- WP-03: shared library browser hosted in the player ----------
+        Rectangle {
+            visible: root.library-panel-show;
+            x: Theme.rtl ? root.width - (root.rail-expanded ? Theme.player-rail-expanded-width : Theme.player-rail-compact-width) - self.width
+                : (root.rail-expanded ? Theme.player-rail-expanded-width : Theme.player-rail-compact-width);
+            y: 0;
+            width: min(Theme.player-library-panel-width,
+                max(0px, root.width - (root.rail-expanded ? Theme.player-rail-expanded-width : Theme.player-rail-compact-width) - Theme.space-4));
+            height: 100%;
+            background: Theme.bg-base;
+            z: 28;
+
+            Rectangle {
+                x: 0; y: 0; width: 100%; height: Theme.player-topbar-height;
+                background: Theme.bg-elevated;
+                Text {
+                    x: Theme.space-4; y: 0;
+                    width: parent.width - Theme.control-height-md - 2 * Theme.space-4;
+                    height: parent.height;
+                    text: Strings.s_library_title;
+                    color: Theme.text-primary;
+                    font-family: Theme.font;
+                    font-size: Theme.text-3;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                    overflow: elide;
+                }
+                VfmIconButton {
+                    x: Theme.rtl ? Theme.space-2 : parent.width - self.width - Theme.space-2;
+                    y: (parent.height - self.height) / 2;
+                    size: Theme.control-height-md;
+                    glyph-size: Theme.icon-size-sm;
+                    icon: @image-url("../../../assets/icons/control/close.svg");
+                    tooltip-text: Strings.s_action_close;
+                    clicked => { root.library-close-panel(); }
+                }
+            }
+
+            library-panel := LibraryPanel {
+                embedded: true;
+                y: Theme.player-topbar-height;
+                width: 100%; height: parent.height - Theme.player-topbar-height;
+                rows <=> root.library-rows;
+                sidebar-items <=> root.library-sidebar-items;
+                sort-options <=> root.library-sort-options;
+                sort-index <=> root.library-sort-index;
+                breadcrumb <=> root.library-breadcrumb;
+                search-text <=> root.library-search-text;
+                scanning <=> root.library-scanning;
+                show-network-form <=> root.library-show-network-form;
+                input-mode <=> root.library-input-mode;
+                network-url <=> root.library-network-url;
+                view-mode <=> root.library-view-mode;
+                selected-index <=> root.library-selected-index;
+                sidebar-index <=> root.library-sidebar-index;
+                can-go-back: root.library-can-go-back;
+                can-go-forward: root.library-can-go-forward;
+                focus-search <=> root.library-focus-search;
+                open-row(i) => { root.library-open-row(i); }
+                add-to-queue(i) => { root.library-add-to-queue(i); }
+                back => { root.library-back(); }
+                forward => { root.library-forward(); }
+                sidebar-clicked(i) => { root.library-sidebar-clicked(i); }
+                sort-changed(i) => { root.library-sort-changed(i); }
+                view-changed(i) => { root.library-view-changed(i); }
+                add-folder => { root.library-add-folder(); }
+                add-file => { root.library-add-file(); }
+                submit-path(path) => { root.library-submit-path(path); }
+                pin-row(i) => { root.library-pin-row(i); }
+                search-changed(text) => { root.library-search-changed(text); }
+            }
+        }
+
         // ---------- 40px custom title bar ----------
         if root.chrome-visible && !root.chrome-hidden: Rectangle {
             x: 0; y: 0;
@@ -1027,6 +1269,20 @@ export component PlayerWindow inherits Window {
             }
         }
 
+        // The panel uses the same compact title-bar geometry as the player, with a real
+        // close action so it remains dismissible while covering the video surface.
+        if root.library-panel-show && root.chrome-visible && !root.chrome-hidden: VfmIconButton {
+            x: Theme.rtl ? Theme.space-2 : min(root.width - self.width - Theme.space-2,
+                Theme.player-rail-compact-width + Theme.player-library-panel-width - self.width - Theme.space-2);
+            y: Theme.space-2;
+            size: Theme.control-height-sm;
+            glyph-size: Theme.icon-size-sm;
+            icon: @image-url("../../../assets/icons/control/close.svg");
+            tooltip-text: Strings.s_action_close;
+            z: 30;
+            clicked => { root.library-close-panel(); }
+        }
+
         // ---------- right-click menu ----------
         VfmContextMenu {
             x: clamp(root.context-x, Theme.space-2, max(Theme.space-2, root.width - self.width - Theme.space-2));
@@ -1039,6 +1295,11 @@ export component PlayerWindow inherits Window {
             icons: root.context-icons;
             item-count: root.context-items.length;
             item-clicked(i) => { root.handle-context-action(i); }
+            dismissed => {
+                root.context-menu-show = false;
+                // Focus returns to the keys router, so pressing the menu key again reopens it.
+                keys.focus();
+            }
         }
 
         // ---------- continue watching (Phase 7) ----------
@@ -1101,7 +1362,7 @@ export component PlayerWindow inherits Window {
 
         // ---------- audio / subtitle track popovers (Phase 5) ----------
         if root.audio-popover-show: Rectangle {
-            x: clamp(root.mx(root.tail-audio-x - Theme.menu-width + root.icon-slot, self.width),
+            x: clamp(root.popover-x(root.tail-audio-x, self.width),
                      Theme.space-2, max(Theme.space-2, parent.width - self.width - Theme.space-2));
             y: max(Theme.player-topbar-height + Theme.space-2,
                    parent.height - root.bar-height - self.height - Theme.space-4);
@@ -1182,7 +1443,7 @@ export component PlayerWindow inherits Window {
         }
 
         if root.subtitle-popover-show: Rectangle {
-            x: clamp(root.mx(root.tail-subtitle-x - Theme.menu-width + root.icon-slot, self.width),
+            x: clamp(root.popover-x(root.tail-subtitle-x, self.width),
                      Theme.space-2, max(Theme.space-2, parent.width - self.width - Theme.space-2));
             y: max(Theme.player-topbar-height + Theme.space-2,
                    parent.height - root.bar-height - self.height - Theme.space-4);
@@ -1298,6 +1559,10 @@ export component PlayerWindow inherits Window {
             move-row(a, b) => { root.queue-move(a, b); }
             clear => { root.queue-clear(); }
             close => { root.queue-show = false; root.unpin-chrome(); }
+            confirm-clear => { root.queue-confirm-clear(); }
+            row-action(i) => { root.queue-row-action(root.queue-menu-row, i); }
+            confirm-open <=> root.queue-confirm-open;
+            menu-row <=> root.queue-menu-row;
         }
 
         // ---------- right sidebar (Phase 6) ----------

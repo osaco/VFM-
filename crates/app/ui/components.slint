@@ -15,6 +15,9 @@ export global Keys {
     public pure function is-down(t: string) -> bool { return t == "ArrowDown" || t == "\u{F701}"; }
     public pure function is-enter(t: string) -> bool { return t == "Enter" || t == "\u{d}" || t == "\u{a}"; }
     public pure function is-escape(t: string) -> bool { return t == "Escape" || t == "\u{1b}"; }
+    // Shift+F10 and the Menu (application) key both ask for the focused element's context
+    // menu; Windows reports the key as the "Apps" codepoint or the string "Menu".
+    public pure function is-menu(t: string) -> bool { return t == "Menu" || t == "Apps" || t == "\u{F735}"; }
 }
 
 export component VfmTooltip inherits Rectangle {
@@ -927,6 +930,9 @@ export component VfmGridItem inherits Rectangle {
     }
 }
 
+// A context menu: one floating list of commands, opened by right-click or by the keyboard.
+// Keyboard contract (WP-04): the owner focuses `menu-keys` when it opens; Up/Down move the
+// highlight, Enter/Space run it, Esc closes without running anything.
 export component VfmContextMenu inherits Rectangle {
     in property <[string]> items;
     in property <[string]> shortcuts;
@@ -934,7 +940,12 @@ export component VfmContextMenu inherits Rectangle {
     in property <bool> show: false;
     in property <int> item-count;
     in property <length> menu-max-height: 480px;
+    // Index of the row the keyboard would run, -1 when the menu was just opened by the mouse.
+    in-out property <int> active: 0;
     callback item-clicked(int);
+    callback dismissed();
+    // True while the menu owns focus, so the owner can close it when focus moves elsewhere.
+    out property <bool> focused <=> menu-keys.has-focus;
 
     width: Theme.menu-width;
     height: min(root.menu-max-height, root.item-count * Theme.menu-row-height + Theme.space-2);
@@ -945,6 +956,38 @@ export component VfmContextMenu inherits Rectangle {
     visible: root.show;
     z: 30;
     clip: true;
+
+    // Focus is claimed as soon as the owner shows the menu, so the arrows work immediately.
+    init => { if (root.show) { menu-keys.focus(); root.active = 0; } }
+    changed show => {
+        if (root.show) { menu-keys.focus(); root.active = 0; } else { root.active = -1; }
+    }
+
+    menu-keys := FocusScope {
+        width: 0px; height: 0px;
+        key-pressed(event) => {
+            if (Keys.is-down(event.text)) {
+                if (root.item-count > 0) {
+                    root.active = Math.mod(Math.max(root.active, -1) + 1, root.item-count);
+                }
+                return accept;
+            }
+            if (Keys.is-up(event.text)) {
+                if (root.item-count > 0) {
+                    root.active = Math.mod(Math.max(root.active, 0) + root.item-count - 1, root.item-count);
+                }
+                return accept;
+            }
+            if (Keys.is-escape(event.text)) { root.dismissed(); return accept; }
+            // The Menu key toggles: pressing it again on an open menu closes it.
+            if (Keys.is-menu(event.text)) { root.dismissed(); return accept; }
+            if (Keys.is-enter(event.text) || event.text == " ") {
+                if (root.active >= 0 && root.active < root.item-count) { root.item-clicked(root.active); }
+                return accept;
+            }
+            reject
+        }
+    }
 
     menu-flick := Flickable {
         width: 100%; height: 100%;
@@ -957,7 +1000,7 @@ export component VfmContextMenu inherits Rectangle {
                 height: Theme.menu-row-height;
                 border-radius: Theme.radius-md;
                 background: (i + 1 < root.item-count && Math.mod(i + 1, 4) == 0) ? transparent
-                    : (touch.has-hover ? Theme.accent-soft : transparent);
+                    : ((touch.has-hover || (root.focused && i == root.active)) ? Theme.accent-soft : transparent);
                 HorizontalLayout {
                     padding-left: Theme.space-3;
                     padding-right: Theme.space-3;
@@ -969,7 +1012,7 @@ export component VfmContextMenu inherits Rectangle {
                     }
                     Text {
                         text: item;
-                        color: touch.has-hover ? Theme.accent : Theme.text-body;
+                        color: (touch.has-hover || (root.focused && i == root.active)) ? Theme.accent : Theme.text-body;
                         font-family: Theme.font;
                         font-size: Theme.text-3;
                         vertical-alignment: center;
@@ -993,23 +1036,91 @@ export component VfmContextMenu inherits Rectangle {
                     height: Theme.border-width;
                     background: Theme.border-subtle;
                 }
-                row := FocusScope {
+                touch := TouchArea {
                     width: 100%; height: 100%;
-                    key-pressed(event) => {
-                        if (Keys.is-enter(event.text) || event.text == " ") { root.item-clicked(i); return accept; }
-                        reject
-                    }
-                    touch := TouchArea {
-                        width: 100%; height: 100%;
-                        mouse-cursor: pointer;
-                        clicked => { root.item-clicked(i); }
-                    }
+                    mouse-cursor: pointer;
+                    clicked => { root.active = i; root.item-clicked(i); }
                 }
             }
         }
     }
 }
 
+// Compact droppable action list shown when the user drags a library row. It floats above
+// the drag source, drops rows there (instead of only re-ordering), and cancels on the
+// first release that is not over it, so the chip region must stay small.
+export component VfmQueuePopup inherits Rectangle {
+    in property <bool> show: false;
+    in property <length> view-width: 0px;
+    in property <length> chip-width: 0px;
+    in property <length> chip-height: 0px;
+    in property <string> hint-text;
+    in property <[string]> labels;
+    in property <[image]> icons;
+    callback picked(int);
+
+    width: Theme.menu-width;
+    height: root.labels.length * Theme.menu-row-height + 2 * Theme.space-1
+        + (root.hint-text == "" ? 0px : Theme.control-height-sm);
+    // Mirror to the inline-start edge of the drag chip when the UI is right-to-left.
+    x: clamp(Theme.rtl ? root.view-width - root.chip-width - self.width * 2 : root.chip-width,
+        Theme.space-2, max(Theme.space-2, root.view-width - self.width - Theme.space-2));
+    y: Theme.space-2;
+    visible: root.show;
+    z: 35;
+    border-radius: Theme.radius-lg;
+    border-width: Theme.border-width;
+    border-color: Theme.border-default;
+    background: Theme.bg-elevated;
+    clip: true;
+
+    VerticalLayout {
+        width: 100%;
+        padding: Theme.space-1;
+        spacing: 0px;
+        if root.hint-text != "": Text {
+            text: root.hint-text;
+            height: Theme.control-height-sm;
+            color: Theme.text-secondary;
+            font-family: Theme.font;
+            font-size: Theme.text-1;
+            vertical-alignment: center;
+            horizontal-alignment: Theme.rtl ? right : left;
+            overflow: elide;
+        }
+        for label[i] in root.labels: Rectangle {
+            height: Theme.menu-row-height;
+            border-radius: Theme.radius-md;
+            background: i == 0 ? Theme.accent-soft : (touch.has-hover ? Theme.bg-surface : transparent);
+            HorizontalLayout {
+                padding-left: Theme.space-3;
+                padding-right: Theme.space-3;
+                spacing: Theme.space-2;
+                if i < root.icons.length: Image {
+                    layout-order: Theme.rtl ? 1 : 0;
+                    width: Theme.icon-size-sm;
+                    height: Theme.icon-size-sm;
+                    source: root.icons[i];
+                }
+                Text {
+                    layout-order: Theme.rtl ? 0 : 1;
+                    text: label;
+                    color: i == 0 ? Theme.accent : Theme.text-body;
+                    font-family: Theme.font;
+                    font-size: Theme.text-3;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                    overflow: elide;
+                }
+            }
+            touch := TouchArea {
+                width: 100%; height: 100%;
+                clicked => { root.picked(i); }
+            }
+        }
+    }
+}
 export component VfmDialog inherits Rectangle {
     in property <string> title;
     in property <string> body;

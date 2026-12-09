@@ -122,6 +122,8 @@ pub fn apply_gallery(ui: &GalleryWindow, language: Language) {
     strings.set_s_library_network_url(i18n::translate(language, "library.network-url").into());
     strings.set_s_library_open_stream(i18n::translate(language, "library.open-stream").into());
     strings.set_s_library_play_all(i18n::translate(language, "library.play-all").into());
+    strings.set_s_library_pin(i18n::translate(language, "library.pin").into());
+    strings.set_s_library_unpin(i18n::translate(language, "library.unpin").into());
     strings.set_s_queue_title(i18n::translate(language, "queue.title").into());
     strings.set_s_queue_now_playing(i18n::translate(language, "queue.now-playing").into());
     strings.set_s_queue_clear(i18n::translate(language, "queue.clear").into());
@@ -129,6 +131,11 @@ pub fn apply_gallery(ui: &GalleryWindow, language: Language) {
     strings.set_s_queue_add_to(i18n::translate(language, "queue.add-to").into());
     strings.set_s_queue_play_next(i18n::translate(language, "queue.play-next").into());
     strings.set_s_queue_remove(i18n::translate(language, "queue.remove").into());
+    strings.set_s_queue_clear_hint(i18n::translate(language, "queue.clear-hint").into());
+    strings.set_s_queue_cleared(i18n::translate(language, "queue.cleared").into());
+    strings.set_s_drop_stream_only_streams(
+        i18n::translate(language, "drop.stream.only-streams").into(),
+    );
     strings.set_s_action_play_now(i18n::translate(language, "action.play-now").into());
     strings.set_s_action_mark_watched(i18n::translate(language, "action.mark-watched").into());
     strings.set_s_action_new_playlist(i18n::translate(language, "action.new-playlist").into());
@@ -143,6 +150,7 @@ pub fn apply_gallery(ui: &GalleryWindow, language: Language) {
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());
     strings.set_s_drop_playlist(i18n::translate(language, "drop.playlist").into());
     strings.set_s_drop_stream(i18n::translate(language, "drop.stream").into());
+    strings.set_s_drop_keys(i18n::translate(language, "drop.keys").into());
     strings.set_s_drop_unsupported(i18n::translate(language, "drop.unsupported").into());
     strings.set_s_drop_open_failed(i18n::translate(language, "drop.open-failed").into());
     strings.set_s_drop_subtitle_added(i18n::translate(language, "drop.subtitle-added").into());
@@ -337,6 +345,26 @@ pub fn apply_gallery(ui: &GalleryWindow, language: Language) {
     strings.set_s_menu_hide_ui(i18n::translate(language, "menu.hide-ui").into());
     strings.set_s_menu_quit(i18n::translate(language, "menu.quit").into());
     strings.set_s_menu_playback(i18n::translate(language, "menu.playback").into());
+    strings.set_s_context_playback(i18n::translate(language, "context.playback").into());
+    strings.set_s_context_video(i18n::translate(language, "context.video").into());
+    strings.set_s_context_audio(i18n::translate(language, "context.audio").into());
+    strings.set_s_context_subtitle(i18n::translate(language, "context.subtitle").into());
+    strings.set_s_context_open_dialog(i18n::translate(language, "context.open-dialog").into());
+    strings.set_s_context_open_dialog_files(
+        i18n::translate(language, "context.open-dialog-files").into(),
+    );
+    strings.set_s_context_open_disc(i18n::translate(language, "context.open-disc").into());
+    strings.set_s_context_open_stream(i18n::translate(language, "context.open-stream").into());
+    strings
+        .set_s_context_edit_subtitles(i18n::translate(language, "context.edit-subtitles").into());
+    strings.set_s_context_edit_audio(i18n::translate(language, "context.edit-audio").into());
+    strings
+        .set_s_context_external_tracks(i18n::translate(language, "context.external-tracks").into());
+    strings.set_s_context_open_files(i18n::translate(language, "context.open-files").into());
+    strings.set_s_context_properties(i18n::translate(language, "context.properties").into());
+    strings
+        .set_s_context_show_in_folder(i18n::translate(language, "context.show-in-folder").into());
+    strings.set_s_context_media_files(i18n::translate(language, "context.media-files").into());
     strings.set_s_shortcut_play(i18n::translate(language, "shortcut.play").into());
     strings.set_s_shortcut_stop(i18n::translate(language, "shortcut.stop").into());
     strings.set_s_shortcut_hide_ui(i18n::translate(language, "shortcut.hide-ui").into());
@@ -1074,6 +1102,8 @@ pub fn apply_player(ui: &PlayerWindow, language: Language) {
     strings.set_s_library_network_url(i18n::translate(language, "library.network-url").into());
     strings.set_s_library_open_stream(i18n::translate(language, "library.open-stream").into());
     strings.set_s_library_play_all(i18n::translate(language, "library.play-all").into());
+    strings.set_s_library_pin(i18n::translate(language, "library.pin").into());
+    strings.set_s_library_unpin(i18n::translate(language, "library.unpin").into());
     strings.set_s_queue_title(i18n::translate(language, "queue.title").into());
     strings.set_s_queue_now_playing(i18n::translate(language, "queue.now-playing").into());
     strings.set_s_queue_clear(i18n::translate(language, "queue.clear").into());
@@ -1081,6 +1111,11 @@ pub fn apply_player(ui: &PlayerWindow, language: Language) {
     strings.set_s_queue_add_to(i18n::translate(language, "queue.add-to").into());
     strings.set_s_queue_play_next(i18n::translate(language, "queue.play-next").into());
     strings.set_s_queue_remove(i18n::translate(language, "queue.remove").into());
+    strings.set_s_queue_clear_hint(i18n::translate(language, "queue.clear-hint").into());
+    strings.set_s_queue_cleared(i18n::translate(language, "queue.cleared").into());
+    strings.set_s_drop_stream_only_streams(
+        i18n::translate(language, "drop.stream.only-streams").into(),
+    );
     strings.set_s_action_play_now(i18n::translate(language, "action.play-now").into());
     strings.set_s_action_mark_watched(i18n::translate(language, "action.mark-watched").into());
     strings.set_s_action_new_playlist(i18n::translate(language, "action.new-playlist").into());
@@ -1095,6 +1130,7 @@ pub fn apply_player(ui: &PlayerWindow, language: Language) {
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());
     strings.set_s_drop_playlist(i18n::translate(language, "drop.playlist").into());
     strings.set_s_drop_stream(i18n::translate(language, "drop.stream").into());
+    strings.set_s_drop_keys(i18n::translate(language, "drop.keys").into());
     strings.set_s_drop_unsupported(i18n::translate(language, "drop.unsupported").into());
     strings.set_s_drop_open_failed(i18n::translate(language, "drop.open-failed").into());
     strings.set_s_drop_subtitle_added(i18n::translate(language, "drop.subtitle-added").into());
@@ -1289,6 +1325,26 @@ pub fn apply_player(ui: &PlayerWindow, language: Language) {
     strings.set_s_menu_hide_ui(i18n::translate(language, "menu.hide-ui").into());
     strings.set_s_menu_quit(i18n::translate(language, "menu.quit").into());
     strings.set_s_menu_playback(i18n::translate(language, "menu.playback").into());
+    strings.set_s_context_playback(i18n::translate(language, "context.playback").into());
+    strings.set_s_context_video(i18n::translate(language, "context.video").into());
+    strings.set_s_context_audio(i18n::translate(language, "context.audio").into());
+    strings.set_s_context_subtitle(i18n::translate(language, "context.subtitle").into());
+    strings.set_s_context_open_dialog(i18n::translate(language, "context.open-dialog").into());
+    strings.set_s_context_open_dialog_files(
+        i18n::translate(language, "context.open-dialog-files").into(),
+    );
+    strings.set_s_context_open_disc(i18n::translate(language, "context.open-disc").into());
+    strings.set_s_context_open_stream(i18n::translate(language, "context.open-stream").into());
+    strings
+        .set_s_context_edit_subtitles(i18n::translate(language, "context.edit-subtitles").into());
+    strings.set_s_context_edit_audio(i18n::translate(language, "context.edit-audio").into());
+    strings
+        .set_s_context_external_tracks(i18n::translate(language, "context.external-tracks").into());
+    strings.set_s_context_open_files(i18n::translate(language, "context.open-files").into());
+    strings.set_s_context_properties(i18n::translate(language, "context.properties").into());
+    strings
+        .set_s_context_show_in_folder(i18n::translate(language, "context.show-in-folder").into());
+    strings.set_s_context_media_files(i18n::translate(language, "context.media-files").into());
     strings.set_s_shortcut_play(i18n::translate(language, "shortcut.play").into());
     strings.set_s_shortcut_stop(i18n::translate(language, "shortcut.stop").into());
     strings.set_s_shortcut_hide_ui(i18n::translate(language, "shortcut.hide-ui").into());
@@ -2026,6 +2082,8 @@ pub fn apply_pip(ui: &PipWindow, language: Language) {
     strings.set_s_library_network_url(i18n::translate(language, "library.network-url").into());
     strings.set_s_library_open_stream(i18n::translate(language, "library.open-stream").into());
     strings.set_s_library_play_all(i18n::translate(language, "library.play-all").into());
+    strings.set_s_library_pin(i18n::translate(language, "library.pin").into());
+    strings.set_s_library_unpin(i18n::translate(language, "library.unpin").into());
     strings.set_s_queue_title(i18n::translate(language, "queue.title").into());
     strings.set_s_queue_now_playing(i18n::translate(language, "queue.now-playing").into());
     strings.set_s_queue_clear(i18n::translate(language, "queue.clear").into());
@@ -2033,6 +2091,11 @@ pub fn apply_pip(ui: &PipWindow, language: Language) {
     strings.set_s_queue_add_to(i18n::translate(language, "queue.add-to").into());
     strings.set_s_queue_play_next(i18n::translate(language, "queue.play-next").into());
     strings.set_s_queue_remove(i18n::translate(language, "queue.remove").into());
+    strings.set_s_queue_clear_hint(i18n::translate(language, "queue.clear-hint").into());
+    strings.set_s_queue_cleared(i18n::translate(language, "queue.cleared").into());
+    strings.set_s_drop_stream_only_streams(
+        i18n::translate(language, "drop.stream.only-streams").into(),
+    );
     strings.set_s_action_play_now(i18n::translate(language, "action.play-now").into());
     strings.set_s_action_mark_watched(i18n::translate(language, "action.mark-watched").into());
     strings.set_s_action_new_playlist(i18n::translate(language, "action.new-playlist").into());
@@ -2047,6 +2110,7 @@ pub fn apply_pip(ui: &PipWindow, language: Language) {
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());
     strings.set_s_drop_playlist(i18n::translate(language, "drop.playlist").into());
     strings.set_s_drop_stream(i18n::translate(language, "drop.stream").into());
+    strings.set_s_drop_keys(i18n::translate(language, "drop.keys").into());
     strings.set_s_drop_unsupported(i18n::translate(language, "drop.unsupported").into());
     strings.set_s_drop_open_failed(i18n::translate(language, "drop.open-failed").into());
     strings.set_s_drop_subtitle_added(i18n::translate(language, "drop.subtitle-added").into());
@@ -2241,6 +2305,26 @@ pub fn apply_pip(ui: &PipWindow, language: Language) {
     strings.set_s_menu_hide_ui(i18n::translate(language, "menu.hide-ui").into());
     strings.set_s_menu_quit(i18n::translate(language, "menu.quit").into());
     strings.set_s_menu_playback(i18n::translate(language, "menu.playback").into());
+    strings.set_s_context_playback(i18n::translate(language, "context.playback").into());
+    strings.set_s_context_video(i18n::translate(language, "context.video").into());
+    strings.set_s_context_audio(i18n::translate(language, "context.audio").into());
+    strings.set_s_context_subtitle(i18n::translate(language, "context.subtitle").into());
+    strings.set_s_context_open_dialog(i18n::translate(language, "context.open-dialog").into());
+    strings.set_s_context_open_dialog_files(
+        i18n::translate(language, "context.open-dialog-files").into(),
+    );
+    strings.set_s_context_open_disc(i18n::translate(language, "context.open-disc").into());
+    strings.set_s_context_open_stream(i18n::translate(language, "context.open-stream").into());
+    strings
+        .set_s_context_edit_subtitles(i18n::translate(language, "context.edit-subtitles").into());
+    strings.set_s_context_edit_audio(i18n::translate(language, "context.edit-audio").into());
+    strings
+        .set_s_context_external_tracks(i18n::translate(language, "context.external-tracks").into());
+    strings.set_s_context_open_files(i18n::translate(language, "context.open-files").into());
+    strings.set_s_context_properties(i18n::translate(language, "context.properties").into());
+    strings
+        .set_s_context_show_in_folder(i18n::translate(language, "context.show-in-folder").into());
+    strings.set_s_context_media_files(i18n::translate(language, "context.media-files").into());
     strings.set_s_shortcut_play(i18n::translate(language, "shortcut.play").into());
     strings.set_s_shortcut_stop(i18n::translate(language, "shortcut.stop").into());
     strings.set_s_shortcut_hide_ui(i18n::translate(language, "shortcut.hide-ui").into());
@@ -2978,6 +3062,8 @@ pub fn apply_library(ui: &LibraryWindow, language: Language) {
     strings.set_s_library_network_url(i18n::translate(language, "library.network-url").into());
     strings.set_s_library_open_stream(i18n::translate(language, "library.open-stream").into());
     strings.set_s_library_play_all(i18n::translate(language, "library.play-all").into());
+    strings.set_s_library_pin(i18n::translate(language, "library.pin").into());
+    strings.set_s_library_unpin(i18n::translate(language, "library.unpin").into());
     strings.set_s_queue_title(i18n::translate(language, "queue.title").into());
     strings.set_s_queue_now_playing(i18n::translate(language, "queue.now-playing").into());
     strings.set_s_queue_clear(i18n::translate(language, "queue.clear").into());
@@ -2985,6 +3071,11 @@ pub fn apply_library(ui: &LibraryWindow, language: Language) {
     strings.set_s_queue_add_to(i18n::translate(language, "queue.add-to").into());
     strings.set_s_queue_play_next(i18n::translate(language, "queue.play-next").into());
     strings.set_s_queue_remove(i18n::translate(language, "queue.remove").into());
+    strings.set_s_queue_clear_hint(i18n::translate(language, "queue.clear-hint").into());
+    strings.set_s_queue_cleared(i18n::translate(language, "queue.cleared").into());
+    strings.set_s_drop_stream_only_streams(
+        i18n::translate(language, "drop.stream.only-streams").into(),
+    );
     strings.set_s_action_play_now(i18n::translate(language, "action.play-now").into());
     strings.set_s_action_mark_watched(i18n::translate(language, "action.mark-watched").into());
     strings.set_s_action_new_playlist(i18n::translate(language, "action.new-playlist").into());
@@ -2999,6 +3090,7 @@ pub fn apply_library(ui: &LibraryWindow, language: Language) {
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());
     strings.set_s_drop_playlist(i18n::translate(language, "drop.playlist").into());
     strings.set_s_drop_stream(i18n::translate(language, "drop.stream").into());
+    strings.set_s_drop_keys(i18n::translate(language, "drop.keys").into());
     strings.set_s_drop_unsupported(i18n::translate(language, "drop.unsupported").into());
     strings.set_s_drop_open_failed(i18n::translate(language, "drop.open-failed").into());
     strings.set_s_drop_subtitle_added(i18n::translate(language, "drop.subtitle-added").into());
@@ -3193,6 +3285,26 @@ pub fn apply_library(ui: &LibraryWindow, language: Language) {
     strings.set_s_menu_hide_ui(i18n::translate(language, "menu.hide-ui").into());
     strings.set_s_menu_quit(i18n::translate(language, "menu.quit").into());
     strings.set_s_menu_playback(i18n::translate(language, "menu.playback").into());
+    strings.set_s_context_playback(i18n::translate(language, "context.playback").into());
+    strings.set_s_context_video(i18n::translate(language, "context.video").into());
+    strings.set_s_context_audio(i18n::translate(language, "context.audio").into());
+    strings.set_s_context_subtitle(i18n::translate(language, "context.subtitle").into());
+    strings.set_s_context_open_dialog(i18n::translate(language, "context.open-dialog").into());
+    strings.set_s_context_open_dialog_files(
+        i18n::translate(language, "context.open-dialog-files").into(),
+    );
+    strings.set_s_context_open_disc(i18n::translate(language, "context.open-disc").into());
+    strings.set_s_context_open_stream(i18n::translate(language, "context.open-stream").into());
+    strings
+        .set_s_context_edit_subtitles(i18n::translate(language, "context.edit-subtitles").into());
+    strings.set_s_context_edit_audio(i18n::translate(language, "context.edit-audio").into());
+    strings
+        .set_s_context_external_tracks(i18n::translate(language, "context.external-tracks").into());
+    strings.set_s_context_open_files(i18n::translate(language, "context.open-files").into());
+    strings.set_s_context_properties(i18n::translate(language, "context.properties").into());
+    strings
+        .set_s_context_show_in_folder(i18n::translate(language, "context.show-in-folder").into());
+    strings.set_s_context_media_files(i18n::translate(language, "context.media-files").into());
     strings.set_s_shortcut_play(i18n::translate(language, "shortcut.play").into());
     strings.set_s_shortcut_stop(i18n::translate(language, "shortcut.stop").into());
     strings.set_s_shortcut_hide_ui(i18n::translate(language, "shortcut.hide-ui").into());
@@ -3930,6 +4042,8 @@ pub fn apply_settings(ui: &SettingsWindow, language: Language) {
     strings.set_s_library_network_url(i18n::translate(language, "library.network-url").into());
     strings.set_s_library_open_stream(i18n::translate(language, "library.open-stream").into());
     strings.set_s_library_play_all(i18n::translate(language, "library.play-all").into());
+    strings.set_s_library_pin(i18n::translate(language, "library.pin").into());
+    strings.set_s_library_unpin(i18n::translate(language, "library.unpin").into());
     strings.set_s_queue_title(i18n::translate(language, "queue.title").into());
     strings.set_s_queue_now_playing(i18n::translate(language, "queue.now-playing").into());
     strings.set_s_queue_clear(i18n::translate(language, "queue.clear").into());
@@ -3937,6 +4051,11 @@ pub fn apply_settings(ui: &SettingsWindow, language: Language) {
     strings.set_s_queue_add_to(i18n::translate(language, "queue.add-to").into());
     strings.set_s_queue_play_next(i18n::translate(language, "queue.play-next").into());
     strings.set_s_queue_remove(i18n::translate(language, "queue.remove").into());
+    strings.set_s_queue_clear_hint(i18n::translate(language, "queue.clear-hint").into());
+    strings.set_s_queue_cleared(i18n::translate(language, "queue.cleared").into());
+    strings.set_s_drop_stream_only_streams(
+        i18n::translate(language, "drop.stream.only-streams").into(),
+    );
     strings.set_s_action_play_now(i18n::translate(language, "action.play-now").into());
     strings.set_s_action_mark_watched(i18n::translate(language, "action.mark-watched").into());
     strings.set_s_action_new_playlist(i18n::translate(language, "action.new-playlist").into());
@@ -3951,6 +4070,7 @@ pub fn apply_settings(ui: &SettingsWindow, language: Language) {
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());
     strings.set_s_drop_playlist(i18n::translate(language, "drop.playlist").into());
     strings.set_s_drop_stream(i18n::translate(language, "drop.stream").into());
+    strings.set_s_drop_keys(i18n::translate(language, "drop.keys").into());
     strings.set_s_drop_unsupported(i18n::translate(language, "drop.unsupported").into());
     strings.set_s_drop_open_failed(i18n::translate(language, "drop.open-failed").into());
     strings.set_s_drop_subtitle_added(i18n::translate(language, "drop.subtitle-added").into());
@@ -4145,6 +4265,26 @@ pub fn apply_settings(ui: &SettingsWindow, language: Language) {
     strings.set_s_menu_hide_ui(i18n::translate(language, "menu.hide-ui").into());
     strings.set_s_menu_quit(i18n::translate(language, "menu.quit").into());
     strings.set_s_menu_playback(i18n::translate(language, "menu.playback").into());
+    strings.set_s_context_playback(i18n::translate(language, "context.playback").into());
+    strings.set_s_context_video(i18n::translate(language, "context.video").into());
+    strings.set_s_context_audio(i18n::translate(language, "context.audio").into());
+    strings.set_s_context_subtitle(i18n::translate(language, "context.subtitle").into());
+    strings.set_s_context_open_dialog(i18n::translate(language, "context.open-dialog").into());
+    strings.set_s_context_open_dialog_files(
+        i18n::translate(language, "context.open-dialog-files").into(),
+    );
+    strings.set_s_context_open_disc(i18n::translate(language, "context.open-disc").into());
+    strings.set_s_context_open_stream(i18n::translate(language, "context.open-stream").into());
+    strings
+        .set_s_context_edit_subtitles(i18n::translate(language, "context.edit-subtitles").into());
+    strings.set_s_context_edit_audio(i18n::translate(language, "context.edit-audio").into());
+    strings
+        .set_s_context_external_tracks(i18n::translate(language, "context.external-tracks").into());
+    strings.set_s_context_open_files(i18n::translate(language, "context.open-files").into());
+    strings.set_s_context_properties(i18n::translate(language, "context.properties").into());
+    strings
+        .set_s_context_show_in_folder(i18n::translate(language, "context.show-in-folder").into());
+    strings.set_s_context_media_files(i18n::translate(language, "context.media-files").into());
     strings.set_s_shortcut_play(i18n::translate(language, "shortcut.play").into());
     strings.set_s_shortcut_stop(i18n::translate(language, "shortcut.stop").into());
     strings.set_s_shortcut_hide_ui(i18n::translate(language, "shortcut.hide-ui").into());
@@ -4882,6 +5022,8 @@ pub fn apply_onboarding(ui: &OnboardingWindow, language: Language) {
     strings.set_s_library_network_url(i18n::translate(language, "library.network-url").into());
     strings.set_s_library_open_stream(i18n::translate(language, "library.open-stream").into());
     strings.set_s_library_play_all(i18n::translate(language, "library.play-all").into());
+    strings.set_s_library_pin(i18n::translate(language, "library.pin").into());
+    strings.set_s_library_unpin(i18n::translate(language, "library.unpin").into());
     strings.set_s_queue_title(i18n::translate(language, "queue.title").into());
     strings.set_s_queue_now_playing(i18n::translate(language, "queue.now-playing").into());
     strings.set_s_queue_clear(i18n::translate(language, "queue.clear").into());
@@ -4889,6 +5031,11 @@ pub fn apply_onboarding(ui: &OnboardingWindow, language: Language) {
     strings.set_s_queue_add_to(i18n::translate(language, "queue.add-to").into());
     strings.set_s_queue_play_next(i18n::translate(language, "queue.play-next").into());
     strings.set_s_queue_remove(i18n::translate(language, "queue.remove").into());
+    strings.set_s_queue_clear_hint(i18n::translate(language, "queue.clear-hint").into());
+    strings.set_s_queue_cleared(i18n::translate(language, "queue.cleared").into());
+    strings.set_s_drop_stream_only_streams(
+        i18n::translate(language, "drop.stream.only-streams").into(),
+    );
     strings.set_s_action_play_now(i18n::translate(language, "action.play-now").into());
     strings.set_s_action_mark_watched(i18n::translate(language, "action.mark-watched").into());
     strings.set_s_action_new_playlist(i18n::translate(language, "action.new-playlist").into());
@@ -4903,6 +5050,7 @@ pub fn apply_onboarding(ui: &OnboardingWindow, language: Language) {
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());
     strings.set_s_drop_playlist(i18n::translate(language, "drop.playlist").into());
     strings.set_s_drop_stream(i18n::translate(language, "drop.stream").into());
+    strings.set_s_drop_keys(i18n::translate(language, "drop.keys").into());
     strings.set_s_drop_unsupported(i18n::translate(language, "drop.unsupported").into());
     strings.set_s_drop_open_failed(i18n::translate(language, "drop.open-failed").into());
     strings.set_s_drop_subtitle_added(i18n::translate(language, "drop.subtitle-added").into());
@@ -5097,6 +5245,26 @@ pub fn apply_onboarding(ui: &OnboardingWindow, language: Language) {
     strings.set_s_menu_hide_ui(i18n::translate(language, "menu.hide-ui").into());
     strings.set_s_menu_quit(i18n::translate(language, "menu.quit").into());
     strings.set_s_menu_playback(i18n::translate(language, "menu.playback").into());
+    strings.set_s_context_playback(i18n::translate(language, "context.playback").into());
+    strings.set_s_context_video(i18n::translate(language, "context.video").into());
+    strings.set_s_context_audio(i18n::translate(language, "context.audio").into());
+    strings.set_s_context_subtitle(i18n::translate(language, "context.subtitle").into());
+    strings.set_s_context_open_dialog(i18n::translate(language, "context.open-dialog").into());
+    strings.set_s_context_open_dialog_files(
+        i18n::translate(language, "context.open-dialog-files").into(),
+    );
+    strings.set_s_context_open_disc(i18n::translate(language, "context.open-disc").into());
+    strings.set_s_context_open_stream(i18n::translate(language, "context.open-stream").into());
+    strings
+        .set_s_context_edit_subtitles(i18n::translate(language, "context.edit-subtitles").into());
+    strings.set_s_context_edit_audio(i18n::translate(language, "context.edit-audio").into());
+    strings
+        .set_s_context_external_tracks(i18n::translate(language, "context.external-tracks").into());
+    strings.set_s_context_open_files(i18n::translate(language, "context.open-files").into());
+    strings.set_s_context_properties(i18n::translate(language, "context.properties").into());
+    strings
+        .set_s_context_show_in_folder(i18n::translate(language, "context.show-in-folder").into());
+    strings.set_s_context_media_files(i18n::translate(language, "context.media-files").into());
     strings.set_s_shortcut_play(i18n::translate(language, "shortcut.play").into());
     strings.set_s_shortcut_stop(i18n::translate(language, "shortcut.stop").into());
     strings.set_s_shortcut_hide_ui(i18n::translate(language, "shortcut.hide-ui").into());
@@ -5834,6 +6002,8 @@ pub fn apply_open(ui: &OpenMediaWindow, language: Language) {
     strings.set_s_library_network_url(i18n::translate(language, "library.network-url").into());
     strings.set_s_library_open_stream(i18n::translate(language, "library.open-stream").into());
     strings.set_s_library_play_all(i18n::translate(language, "library.play-all").into());
+    strings.set_s_library_pin(i18n::translate(language, "library.pin").into());
+    strings.set_s_library_unpin(i18n::translate(language, "library.unpin").into());
     strings.set_s_queue_title(i18n::translate(language, "queue.title").into());
     strings.set_s_queue_now_playing(i18n::translate(language, "queue.now-playing").into());
     strings.set_s_queue_clear(i18n::translate(language, "queue.clear").into());
@@ -5841,6 +6011,11 @@ pub fn apply_open(ui: &OpenMediaWindow, language: Language) {
     strings.set_s_queue_add_to(i18n::translate(language, "queue.add-to").into());
     strings.set_s_queue_play_next(i18n::translate(language, "queue.play-next").into());
     strings.set_s_queue_remove(i18n::translate(language, "queue.remove").into());
+    strings.set_s_queue_clear_hint(i18n::translate(language, "queue.clear-hint").into());
+    strings.set_s_queue_cleared(i18n::translate(language, "queue.cleared").into());
+    strings.set_s_drop_stream_only_streams(
+        i18n::translate(language, "drop.stream.only-streams").into(),
+    );
     strings.set_s_action_play_now(i18n::translate(language, "action.play-now").into());
     strings.set_s_action_mark_watched(i18n::translate(language, "action.mark-watched").into());
     strings.set_s_action_new_playlist(i18n::translate(language, "action.new-playlist").into());
@@ -5855,6 +6030,7 @@ pub fn apply_open(ui: &OpenMediaWindow, language: Language) {
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());
     strings.set_s_drop_playlist(i18n::translate(language, "drop.playlist").into());
     strings.set_s_drop_stream(i18n::translate(language, "drop.stream").into());
+    strings.set_s_drop_keys(i18n::translate(language, "drop.keys").into());
     strings.set_s_drop_unsupported(i18n::translate(language, "drop.unsupported").into());
     strings.set_s_drop_open_failed(i18n::translate(language, "drop.open-failed").into());
     strings.set_s_drop_subtitle_added(i18n::translate(language, "drop.subtitle-added").into());
@@ -6049,6 +6225,26 @@ pub fn apply_open(ui: &OpenMediaWindow, language: Language) {
     strings.set_s_menu_hide_ui(i18n::translate(language, "menu.hide-ui").into());
     strings.set_s_menu_quit(i18n::translate(language, "menu.quit").into());
     strings.set_s_menu_playback(i18n::translate(language, "menu.playback").into());
+    strings.set_s_context_playback(i18n::translate(language, "context.playback").into());
+    strings.set_s_context_video(i18n::translate(language, "context.video").into());
+    strings.set_s_context_audio(i18n::translate(language, "context.audio").into());
+    strings.set_s_context_subtitle(i18n::translate(language, "context.subtitle").into());
+    strings.set_s_context_open_dialog(i18n::translate(language, "context.open-dialog").into());
+    strings.set_s_context_open_dialog_files(
+        i18n::translate(language, "context.open-dialog-files").into(),
+    );
+    strings.set_s_context_open_disc(i18n::translate(language, "context.open-disc").into());
+    strings.set_s_context_open_stream(i18n::translate(language, "context.open-stream").into());
+    strings
+        .set_s_context_edit_subtitles(i18n::translate(language, "context.edit-subtitles").into());
+    strings.set_s_context_edit_audio(i18n::translate(language, "context.edit-audio").into());
+    strings
+        .set_s_context_external_tracks(i18n::translate(language, "context.external-tracks").into());
+    strings.set_s_context_open_files(i18n::translate(language, "context.open-files").into());
+    strings.set_s_context_properties(i18n::translate(language, "context.properties").into());
+    strings
+        .set_s_context_show_in_folder(i18n::translate(language, "context.show-in-folder").into());
+    strings.set_s_context_media_files(i18n::translate(language, "context.media-files").into());
     strings.set_s_shortcut_play(i18n::translate(language, "shortcut.play").into());
     strings.set_s_shortcut_stop(i18n::translate(language, "shortcut.stop").into());
     strings.set_s_shortcut_hide_ui(i18n::translate(language, "shortcut.hide-ui").into());
@@ -6786,6 +6982,8 @@ pub fn apply_customize(ui: &CustomizeWindow, language: Language) {
     strings.set_s_library_network_url(i18n::translate(language, "library.network-url").into());
     strings.set_s_library_open_stream(i18n::translate(language, "library.open-stream").into());
     strings.set_s_library_play_all(i18n::translate(language, "library.play-all").into());
+    strings.set_s_library_pin(i18n::translate(language, "library.pin").into());
+    strings.set_s_library_unpin(i18n::translate(language, "library.unpin").into());
     strings.set_s_queue_title(i18n::translate(language, "queue.title").into());
     strings.set_s_queue_now_playing(i18n::translate(language, "queue.now-playing").into());
     strings.set_s_queue_clear(i18n::translate(language, "queue.clear").into());
@@ -6793,6 +6991,11 @@ pub fn apply_customize(ui: &CustomizeWindow, language: Language) {
     strings.set_s_queue_add_to(i18n::translate(language, "queue.add-to").into());
     strings.set_s_queue_play_next(i18n::translate(language, "queue.play-next").into());
     strings.set_s_queue_remove(i18n::translate(language, "queue.remove").into());
+    strings.set_s_queue_clear_hint(i18n::translate(language, "queue.clear-hint").into());
+    strings.set_s_queue_cleared(i18n::translate(language, "queue.cleared").into());
+    strings.set_s_drop_stream_only_streams(
+        i18n::translate(language, "drop.stream.only-streams").into(),
+    );
     strings.set_s_action_play_now(i18n::translate(language, "action.play-now").into());
     strings.set_s_action_mark_watched(i18n::translate(language, "action.mark-watched").into());
     strings.set_s_action_new_playlist(i18n::translate(language, "action.new-playlist").into());
@@ -6807,6 +7010,7 @@ pub fn apply_customize(ui: &CustomizeWindow, language: Language) {
     strings.set_s_drop_subtitle(i18n::translate(language, "drop.subtitle").into());
     strings.set_s_drop_playlist(i18n::translate(language, "drop.playlist").into());
     strings.set_s_drop_stream(i18n::translate(language, "drop.stream").into());
+    strings.set_s_drop_keys(i18n::translate(language, "drop.keys").into());
     strings.set_s_drop_unsupported(i18n::translate(language, "drop.unsupported").into());
     strings.set_s_drop_open_failed(i18n::translate(language, "drop.open-failed").into());
     strings.set_s_drop_subtitle_added(i18n::translate(language, "drop.subtitle-added").into());
@@ -7001,6 +7205,26 @@ pub fn apply_customize(ui: &CustomizeWindow, language: Language) {
     strings.set_s_menu_hide_ui(i18n::translate(language, "menu.hide-ui").into());
     strings.set_s_menu_quit(i18n::translate(language, "menu.quit").into());
     strings.set_s_menu_playback(i18n::translate(language, "menu.playback").into());
+    strings.set_s_context_playback(i18n::translate(language, "context.playback").into());
+    strings.set_s_context_video(i18n::translate(language, "context.video").into());
+    strings.set_s_context_audio(i18n::translate(language, "context.audio").into());
+    strings.set_s_context_subtitle(i18n::translate(language, "context.subtitle").into());
+    strings.set_s_context_open_dialog(i18n::translate(language, "context.open-dialog").into());
+    strings.set_s_context_open_dialog_files(
+        i18n::translate(language, "context.open-dialog-files").into(),
+    );
+    strings.set_s_context_open_disc(i18n::translate(language, "context.open-disc").into());
+    strings.set_s_context_open_stream(i18n::translate(language, "context.open-stream").into());
+    strings
+        .set_s_context_edit_subtitles(i18n::translate(language, "context.edit-subtitles").into());
+    strings.set_s_context_edit_audio(i18n::translate(language, "context.edit-audio").into());
+    strings
+        .set_s_context_external_tracks(i18n::translate(language, "context.external-tracks").into());
+    strings.set_s_context_open_files(i18n::translate(language, "context.open-files").into());
+    strings.set_s_context_properties(i18n::translate(language, "context.properties").into());
+    strings
+        .set_s_context_show_in_folder(i18n::translate(language, "context.show-in-folder").into());
+    strings.set_s_context_media_files(i18n::translate(language, "context.media-files").into());
     strings.set_s_shortcut_play(i18n::translate(language, "shortcut.play").into());
     strings.set_s_shortcut_stop(i18n::translate(language, "shortcut.stop").into());
     strings.set_s_shortcut_hide_ui(i18n::translate(language, "shortcut.hide-ui").into());

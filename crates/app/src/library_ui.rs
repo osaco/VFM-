@@ -401,11 +401,8 @@ pub fn show_player_before_hide_library(
     true
 }
 
-/// UI surface required by the library panel glue. It deliberately mirrors the panel API, not
-/// LibraryWindow's full API, so T6 can host the same panel in PlayerWindow without redesigning
-/// this seam. Only LibraryWindow implements it in 2B-1; the PlayerWindow impl is added only when
-/// that window actually hosts the panel. `LibNav` separately owns concrete weak window handles
-/// for lifecycle, since Slint ComponentWeak is concrete-typed.
+/// UI surface required by the library panel glue. It mirrors the panel API so the same
+/// controller can update either the standalone library window or the in-player browser.
 #[allow(dead_code)] // Reserved panel properties are consumed as T6 and 2B-2 wire their behaviors.
 pub trait LibrarySink {
     fn sink_rows(&self, rows: slint::ModelRc<MediaRow>);
@@ -425,6 +422,60 @@ pub trait LibrarySink {
     fn sink_can_go_forward(&self, can: bool);
     fn sink_focus_search(&self, focus: bool);
     fn search_focused(&self) -> bool;
+}
+
+impl LibrarySink for PlayerWindow {
+    fn sink_rows(&self, rows: slint::ModelRc<MediaRow>) {
+        PlayerWindow::set_library_rows(self, rows);
+    }
+    fn sink_sidebar_items(&self, items: slint::ModelRc<SharedString>) {
+        PlayerWindow::set_library_sidebar_items(self, items);
+    }
+    fn sink_sort_options(&self, options: slint::ModelRc<SharedString>) {
+        PlayerWindow::set_library_sort_options(self, options);
+    }
+    fn sink_sort_index(&self, index: i32) {
+        PlayerWindow::set_library_sort_index(self, index);
+    }
+    fn sink_breadcrumb(&self, text: SharedString) {
+        PlayerWindow::set_library_breadcrumb(self, text);
+    }
+    fn sink_search_text(&self, text: SharedString) {
+        PlayerWindow::set_library_search_text(self, text);
+    }
+    fn sink_scanning(&self, scanning: bool) {
+        PlayerWindow::set_library_scanning(self, scanning);
+    }
+    fn sink_show_network_form(&self, show: bool) {
+        PlayerWindow::set_library_show_network_form(self, show);
+    }
+    fn sink_input_mode(&self, mode: i32) {
+        PlayerWindow::set_library_input_mode(self, mode);
+    }
+    fn sink_network_url(&self, url: SharedString) {
+        PlayerWindow::set_library_network_url(self, url);
+    }
+    fn sink_view_mode(&self, mode: i32) {
+        PlayerWindow::set_library_view_mode(self, mode);
+    }
+    fn sink_selected_index(&self, index: i32) {
+        PlayerWindow::set_library_selected_index(self, index);
+    }
+    fn sink_sidebar_index(&self, index: i32) {
+        PlayerWindow::set_library_sidebar_index(self, index);
+    }
+    fn sink_can_go_back(&self, can: bool) {
+        PlayerWindow::set_library_can_go_back(self, can);
+    }
+    fn sink_can_go_forward(&self, can: bool) {
+        PlayerWindow::set_library_can_go_forward(self, can);
+    }
+    fn sink_focus_search(&self, focus: bool) {
+        PlayerWindow::set_library_focus_search(self, focus);
+    }
+    fn search_focused(&self) -> bool {
+        PlayerWindow::get_library_search_focused(self)
+    }
 }
 
 impl LibrarySink for LibraryWindow {

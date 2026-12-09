@@ -35,6 +35,7 @@ mod i18n;
 mod layout_ui;
 mod library_ui;
 mod logging;
+mod menus;
 mod open_dialog;
 mod presets_ui;
 mod seek_thumbs_ui;
@@ -310,51 +311,37 @@ fn refresh_track_models(
 /// The single shortcut router, shared by every window that can receive keys.
 type HotkeyRouter = Rc<dyn Fn(slint::SharedString, bool, bool, bool, bool) -> bool>;
 
-/// Library actions the shortcut router needs, reachable from either window.
-///
-/// The player and the library are separate Slint windows, so the bindings that belong to the
-/// library have to be applied to the right window and bring it forward, rather than each
-/// window growing its own half-implementation.
-enum LibraryHost {
-    /// Standalone fallback window; ComponentWeak is concrete-typed and remains a lifecycle
-    /// handle only. Add a PlayerWindow host only when T6 actually moves the panel there.
-    StandaloneLibrary(slint::Weak<LibraryWindow>),
-}
-
+/// Library actions used by the shared shortcut router. The in-player panel is the primary
+/// host; browsing never swaps away from the video window.
 struct LibNav {
-    host: LibraryHost,
+    standalone: slint::Weak<LibraryWindow>,
     ui: slint::Weak<PlayerWindow>,
     controller: Arc<Mutex<library_ui::LibraryController>>,
     db: Rc<LibraryStore>,
 }
 
 impl LibNav {
-    /// Bring the library forward, leaving the player hidden.
-    fn standalone(&self) -> Option<LibraryWindow> {
-        match &self.host {
-            LibraryHost::StandaloneLibrary(weak) => weak.upgrade(),
-        }
-    }
-
-    fn shown(&self) -> Option<LibraryWindow> {
-        let w = self.standalone()?;
+    /// Open the embedded browser over the video and synchronize its rows from the shared state.
+    fn shown(&self) -> Option<PlayerWindow> {
+        let w = self.ui.upgrade()?;
         {
             let mut controller = self.controller.lock().unwrap();
             library_ui::push_rows(&w, &mut controller);
         }
+        w.set_library_panel_show(true);
         w.window().show().ok();
-        if let Some(u) = self.ui.upgrade() {
-            u.window().hide().ok();
+        if let Some(library) = self.standalone.upgrade() {
+            library.window().hide().ok();
         }
         Some(w)
     }
 
-    /// `Search`: open the library and put the caret in its search field.
+    /// `Search`: open the embedded browser and focus its search field.
     fn search(&self) -> bool {
         let Some(w) = self.shown() else {
             return false;
         };
-        w.set_focus_search(true);
+        w.set_library_focus_search(true);
         true
     }
 
@@ -376,6 +363,7 @@ impl LibNav {
         let Some(w) = self.shown() else {
             return false;
         };
+        w.set_library_section_index(section.index());
         if let Err(e) = library_ui::apply_section(&w, &self.db, &self.controller, section, false) {
             log::error!("library history navigation failed: {e}");
             return false;
@@ -390,6 +378,142 @@ impl LibNav {
 static LOAD_WATCHDOG: Mutex<vfm_core::LoadWatchdog> =
     Mutex::new(vfm_core::LoadWatchdog::new(vfm_core::LOCAL_LOAD_TIMEOUT));
 
+/// Everything a library menu command needs. The browser menu, the file-row menu and the
+/// stream-row menu share one command set, so one value is handed to each of their handlers.
+struct LibraryCommands {
+    lib_w: slint::Weak<LibraryWindow>,
+    controller: Arc<Mutex<library_ui::LibraryController>>,
+    db: Rc<LibraryStore>,
+    play: Rc<dyn Fn(Vec<std::path::PathBuf>)>,
+    queue: Arc<Mutex<vfm_core::Queue>>,
+    ui_w: slint::Weak<PlayerWindow>,
+    settings_w: slint::Weak<SettingsWindow>,
+    customize_w: slint::Weak<CustomizeWindow>,
+    extensions: Vec<&'static str>,
+}
+
+/// Run a command that any library menu can offer. Every arm performs a real action or reports
+/// why it could not, so no menu row can look functional and do nothing.
+fn run_library_command(command: menus::MenuAction, wiring: &LibraryCommands) {
+    use slint::ComponentHandle;
+
+    fn refresh_library(wiring: &LibraryCommands) {
+        let mut c = wiring.controller.lock().unwrap();
+        if let Err(error) = c.reload(&wiring.db) {
+            log::error!("library reload failed: {error}");
+        }
+        if let Some(w) = wiring.lib_w.upgrade() {
+            library_ui::push_rows(&w, &mut c);
+        }
+        if let Some(u) = wiring.ui_w.upgrade() {
+            library_ui::push_rows(&u, &mut c);
+        }
+    }
+
+    match command {
+        menus::MenuAction::OpenFiles => {
+            match vfm_platform::pick_files(
+                i18n::translate(i18n::ui_language(), "context.open-files"),
+                // The dialog's type-filter caption; the same wording the toolbar uses.
+                i18n::translate(i18n::ui_language(), "context.media-files"),
+                &wiring.extensions,
+            ) {
+                Ok(picked) if picked.is_empty() => {}
+                Ok(picked) => (wiring.play)(picked),
+                Err(error) => log::error!("file picker failed: {error}"),
+            }
+        }
+        menus::MenuAction::AddFolder => {
+            let picked = match vfm_platform::pick_folder(i18n::translate(
+                i18n::ui_language(),
+                "library.add-folder",
+            )) {
+                Ok(Some(folder)) => folder,
+                Ok(None) => return,
+                Err(error) => {
+                    log::error!("folder picker failed: {error}");
+                    return;
+                }
+            };
+            let scanned = {
+                let mut c = wiring.controller.lock().unwrap();
+                c.scan_folder(&wiring.db, &picked, false)
+            };
+            match scanned {
+                Ok(count) => log::info!("added {count} file(s) from {}", picked.display()),
+                Err(error) => log::error!("folder scan failed: {error}"),
+            }
+            refresh_library(wiring);
+        }
+        menus::MenuAction::AddStream => {
+            if let Some(w) = wiring.lib_w.upgrade() {
+                w.set_show_network_form(true);
+            }
+        }
+        menus::MenuAction::Settings => {
+            if let Some(w) = wiring.settings_w.upgrade() {
+                w.show().ok();
+            }
+        }
+        menus::MenuAction::Customize => {
+            if let Some(w) = wiring.customize_w.upgrade() {
+                w.show().ok();
+            }
+        }
+        menus::MenuAction::PlayAll => {
+            let items: Vec<MediaItem> = wiring
+                .controller
+                .lock()
+                .unwrap()
+                .rows
+                .iter()
+                .filter(|entry| !entry.is_stream())
+                .map(library_ui::item_from_entry)
+                .collect();
+            let mut q = wiring.queue.lock().unwrap();
+            q.clear();
+            q.enqueue_many(items);
+            if let Some(u) = wiring.ui_w.upgrade() {
+                library_ui::push_queue_rows(&u, &q);
+            }
+        }
+        // Row-local actions are handled where the row is known; reaching them here would
+        // mean opening a menu on the wrong row.
+        menus::MenuAction::PlayNow
+        | menus::MenuAction::AddToQueue
+        | menus::MenuAction::TogglePin
+        | menus::MenuAction::ShowInFolder
+        | menus::MenuAction::Player(_) => {
+            log::warn!("{command:?} needs a row and is not a browser command");
+        }
+    }
+}
+
+/// Show `path` in Explorer, selecting the file when it exists.
+fn reveal_in_explorer(path: &std::path::Path, language: Language) {
+    // Only absolute file paths are handed to Explorer; a `stream:`/`fifo:` URI has none.
+    let target = match path.canonicalize() {
+        Ok(absolute) => absolute,
+        Err(error) => {
+            log::error!("cannot reveal {}: {error}", path.display());
+            return;
+        }
+    };
+    let mut command = std::process::Command::new("explorer.exe");
+    if target.is_dir() {
+        command.arg(&target);
+    } else {
+        command.arg("/select,").arg(&target);
+    }
+    match command.spawn() {
+        Ok(_child) => log::info!("revealed {}", target.display()),
+        Err(error) => log::error!(
+            "cannot reveal {} ({}): {error}",
+            target.display(),
+            i18n::translate(language, "context.show-in-folder")
+        ),
+    }
+}
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     logging::init();
     logging::stage("start");
@@ -441,7 +565,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A bare launch (double-clicking the desktop shortcut) opens the library. There is no
     // media to play yet, and refusing to start would leave the user staring at an error
     // instead of the app they just launched.
-    if opens_library_by_default(&args) {
+    let bare_library_launch = opens_library_by_default(&args);
+    if bare_library_launch {
         args.library = true;
     }
 
@@ -805,6 +930,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         c.sort = settings.get().library_sort;
         let _ = c.reload(&db);
         library_ui::push_rows(&lib, &mut c);
+        library_ui::push_rows(&ui, &mut c);
+    }
+    if let Err(e) =
+        library_ui::apply_section(&ui, &db, &lib_controller, library_ui::Section::Home, false)
+    {
+        log::error!("initial embedded library load failed: {e}");
+    }
+    {
+        let mut c = lib_controller.lock().unwrap();
+        library_ui::push_rows(&lib, &mut c);
     }
 
     // Helper: rebuild library rows on the UI thread after a data change.
@@ -832,6 +967,195 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Err(e) = library_ui::apply_section(sink, db, controller, section, record) {
             log::error!("library navigation failed: {e}");
         }
+    }
+
+    // The player rail and embedded panel share the same controller and database as the
+    // standalone library window. Keep the older window available for startup/library mode,
+    // while rail navigation remains inside the player.
+    {
+        let ui_w = ui.as_weak();
+        let controller = Arc::clone(&lib_controller);
+        let db_rail = Rc::clone(&db);
+        ui.on_rail_section(move |index| {
+            let Some(w) = ui_w.upgrade() else { return };
+            w.set_library_panel_show(true);
+            w.set_library_section_index(index);
+            goto_section(
+                &w,
+                &db_rail,
+                &controller,
+                library_ui::Section::from_index(index),
+                true,
+            );
+        });
+        let ui_w = ui.as_weak();
+        ui.on_library_close_panel(move || {
+            if let Some(w) = ui_w.upgrade() {
+                w.set_library_panel_show(false);
+            }
+        });
+        let ui_w = ui.as_weak();
+        let controller = Arc::clone(&lib_controller);
+        let db_sidebar = Rc::clone(&db);
+        ui.on_library_sidebar_clicked(move |index| {
+            let Some(w) = ui_w.upgrade() else { return };
+            w.set_library_section_index(index);
+            goto_section(
+                &w,
+                &db_sidebar,
+                &controller,
+                library_ui::Section::from_index(index),
+                true,
+            );
+        });
+        let ui_w = ui.as_weak();
+        let controller = Arc::clone(&lib_controller);
+        let db_back = Rc::clone(&db);
+        ui.on_library_back(move || {
+            let Some(section) = controller.lock().unwrap().nav.back() else {
+                return;
+            };
+            if let Some(w) = ui_w.upgrade() {
+                w.set_library_section_index(section.index());
+                goto_section(&w, &db_back, &controller, section, false);
+            }
+        });
+        let ui_w = ui.as_weak();
+        let controller = Arc::clone(&lib_controller);
+        let db_forward = Rc::clone(&db);
+        ui.on_library_forward(move || {
+            let Some(section) = controller.lock().unwrap().nav.forward() else {
+                return;
+            };
+            if let Some(w) = ui_w.upgrade() {
+                w.set_library_section_index(section.index());
+                goto_section(&w, &db_forward, &controller, section, false);
+            }
+        });
+        let ui_w = ui.as_weak();
+        let controller = Arc::clone(&lib_controller);
+        let db_search = Rc::clone(&db);
+        ui.on_library_search_changed(move |text| {
+            if let Some(w) = ui_w.upgrade() {
+                controller.lock().unwrap().query = text.into();
+                refresh_lib(&w, &db_search, &controller);
+            }
+        });
+        let ui_w = ui.as_weak();
+        let controller = Arc::clone(&lib_controller);
+        let db_sort = Rc::clone(&db);
+        let settings = settings.clone();
+        ui.on_library_sort_changed(move |index| {
+            let Some(sort) = library_ui::sort_mode_at(index) else {
+                log::warn!("ignoring invalid library sort index {index}");
+                return;
+            };
+            controller.lock().unwrap().sort = sort;
+            if let Err(error) = settings.update(|current| current.library_sort = sort) {
+                log::error!("could not persist library sort: {error}");
+            }
+            if let Some(w) = ui_w.upgrade() {
+                refresh_lib(&w, &db_sort, &controller);
+            }
+        });
+        let controller = Arc::clone(&lib_controller);
+        ui.on_library_view_changed(move |mode| {
+            controller.lock().unwrap().view = match mode {
+                0 => ViewMode::Grid,
+                2 => ViewMode::Detail,
+                _ => ViewMode::List,
+            };
+        });
+        let ui_w = ui.as_weak();
+        let controller = Arc::clone(&lib_controller);
+        let p = Arc::clone(&player);
+        let instance_arc = Arc::clone(&instance);
+        let queue_open = Arc::clone(&queue);
+        let current = Arc::clone(&current_path);
+        let pip_w = pip_weak.clone();
+        let sc = Arc::clone(&subtitles);
+        let preset_db = db_path.clone();
+        ui.on_library_open_row(move |index| {
+            let Some(u) = ui_w.upgrade() else { return };
+            let entry = controller.lock().unwrap().entry(index as usize).cloned();
+            let Some(entry) = entry else { return };
+            if entry.is_stream() {
+                let url = entry
+                    .path
+                    .to_string_lossy()
+                    .trim_start_matches("stream:")
+                    .to_string();
+                let media = match instance_arc.media_from_path(Path::new(&url)) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        log::error!("open stream failed: {e}");
+                        return;
+                    }
+                };
+                p.set_media(&media);
+                if let Err(e) = p.play() {
+                    log::error!("open stream play failed: {e}");
+                    return;
+                }
+                LOAD_WATCHDOG.lock().unwrap().accept(
+                    vfm_core::PendingLoad::new(PathBuf::from(url), "stream"),
+                    Instant::now(),
+                );
+            } else if let Err(e) = swap_media(&instance_arc, &p, &entry.path) {
+                log::error!("open media failed: {e}");
+                return;
+            }
+            {
+                let mut q = queue_open.lock().unwrap();
+                if !q.items().iter().any(|m| m.path == entry.path) {
+                    q.enqueue(library_ui::item_from_entry(&entry));
+                }
+                if let Some(i) = q.items().iter().position(|m| m.path == entry.path) {
+                    let _ = q.play(i);
+                }
+            }
+            *current.lock().unwrap() = entry.path.clone();
+            apply_preset_for_path(&preset_db, &ui_w, &p, &sc, &entry.path);
+            let label: slint::SharedString = entry.title.clone().into();
+            u.set_filename(label.clone());
+            u.set_playing(true);
+            u.set_seek_position(0.0);
+            u.set_library_panel_show(false);
+            library_ui::push_queue_rows(&u, &queue_open.lock().unwrap());
+            if let Some(pp) = pip_w.upgrade() {
+                pp.set_filename(label);
+                pp.set_playing(true);
+            }
+        });
+        let ui_w = ui.as_weak();
+        let controller = Arc::clone(&lib_controller);
+        let queue_add = Arc::clone(&queue);
+        ui.on_library_add_to_queue(move |index| {
+            let entry = controller.lock().unwrap().entry(index as usize).cloned();
+            if let Some(e) = entry {
+                queue_add
+                    .lock()
+                    .unwrap()
+                    .enqueue(library_ui::item_from_entry(&e));
+                if let Some(u) = ui_w.upgrade() {
+                    library_ui::push_queue_rows(&u, &queue_add.lock().unwrap());
+                }
+            }
+        });
+        let ui_w = ui.as_weak();
+        let controller = Arc::clone(&lib_controller);
+        let db_pin = Rc::clone(&db);
+        ui.on_library_pin_row(move |index| {
+            let Some(w) = ui_w.upgrade() else { return };
+            if let Err(e) = controller
+                .lock()
+                .unwrap()
+                .toggle_pin(&db_pin, index as usize)
+            {
+                log::error!("pin failed: {e}");
+            }
+            refresh_lib(&w, &db_pin, &controller);
+        });
     }
 
     // Section navigation.
@@ -976,10 +1300,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // "open media" feature; this is what the toolbar buttons and Ctrl+O now do.
     {
         let lib_w = lib.as_weak();
+        let ui_w = ui.as_weak();
         let controller = Arc::clone(&lib_controller);
         let db = Rc::clone(&db);
         lib.on_add_folder(move || {
-            let Some(w) = lib_w.upgrade() else { return };
+            if lib_w.upgrade().is_none() {
+                return;
+            }
             let dir = match vfm_platform::pick_folder("Add a folder to the library") {
                 Ok(Some(dir)) => dir,
                 Ok(None) => return,
@@ -996,7 +1323,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 })
             };
             log::info!("VFM added {count} file(s) from {}", dir.display());
-            refresh_lib(&w, &db, &controller);
+            if let Some(w) = lib_w.upgrade() {
+                refresh_lib(&w, &db, &controller);
+            }
+            if let Some(w) = ui_w.upgrade() {
+                refresh_lib(&w, &db, &controller);
+            }
         });
     }
     {
@@ -1006,6 +1338,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             match vfm_platform::pick_files("Open media", "Media files", &extensions) {
                 Ok(picked) => play(picked),
                 Err(e) => log::error!("file picker failed: {e}"),
+            }
+        });
+        let play = Rc::clone(&play_paths);
+        let extensions = media_extensions.clone();
+        ui.on_library_add_file(move || {
+            match vfm_platform::pick_files("Open media", "Media files", &extensions) {
+                Ok(picked) => play(picked),
+                Err(e) => log::error!("file picker failed: {e}"),
+            }
+        });
+    }
+    {
+        let ui_w = ui.as_weak();
+        let controller = Arc::clone(&lib_controller);
+        let db = Rc::clone(&db);
+        ui.on_library_add_folder(move || {
+            let dir = match vfm_platform::pick_folder("Add a folder to the library") {
+                Ok(Some(dir)) => dir,
+                Ok(None) => return,
+                Err(e) => {
+                    log::error!("folder picker failed: {e}");
+                    return;
+                }
+            };
+            let count = {
+                let mut c = controller.lock().unwrap();
+                c.scan_folder(&db, &dir, false).unwrap_or_else(|e| {
+                    log::error!("folder scan failed: {e}");
+                    0
+                })
+            };
+            log::info!("VFM added {count} file(s) from {}", dir.display());
+            if let Some(w) = ui_w.upgrade() {
+                refresh_lib(&w, &db, &controller);
             }
         });
     }
@@ -1024,6 +1390,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Submit a folder/file/stream path.
     {
         let lib_w = lib.as_weak();
+        let ui_w = ui.as_weak();
         let controller = Arc::clone(&lib_controller);
         let db = Rc::clone(&db);
         lib.on_submit_path(move |text| {
@@ -1032,7 +1399,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if text.is_empty() {
                 return;
             }
-            let mode = w.get_input_mode();
+            let mode = ui_w
+                .upgrade()
+                .map(|u| u.get_library_input_mode())
+                .unwrap_or_else(|| w.get_input_mode());
             let path = PathBuf::from(text);
             if mode == 1 && path.is_dir() {
                 {
@@ -1044,6 +1414,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 w.set_show_network_form(false);
                 refresh_lib(&w, &db, &controller);
+                if let Some(u) = ui_w.upgrade() {
+                    u.set_library_show_network_form(false);
+                    refresh_lib(&u, &db, &controller);
+                }
             } else if mode == 2 && path.is_file() {
                 if let Some(mut e) = vfm_core::LibraryEntry::new(&path) {
                     e.added = std::time::SystemTime::now()
@@ -1056,6 +1430,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 w.set_show_network_form(false);
                 refresh_lib(&w, &db, &controller);
+                if let Some(u) = ui_w.upgrade() {
+                    u.set_library_show_network_form(false);
+                    refresh_lib(&u, &db, &controller);
+                }
             } else if mode == 3 {
                 let streams = library_ui::stream_entries_from_text(text);
                 if streams.is_empty() {
@@ -1072,6 +1450,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if added {
                     goto_section(&w, &db, &controller, library_ui::Section::Network, true);
                     w.set_show_network_form(false);
+                    if let Some(u) = ui_w.upgrade() {
+                        u.set_library_show_network_form(false);
+                        u.set_library_section_index(3);
+                        goto_section(&u, &db, &controller, library_ui::Section::Network, true);
+                    }
                 }
             } else {
                 log::error!("VFM: path not found or unsupported: {text}");
@@ -1266,19 +1649,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
-    // Player -> library (Ctrl+L or context menu).
+    // Player -> embedded library (Ctrl+L or context menu); keep the player and current
+    // playback visible while browsing.
     {
-        let lib_w = lib.as_weak();
         let ui_w = ui.as_weak();
         let controller = Arc::clone(&lib_controller);
         let db = Rc::clone(&db);
         ui.on_open_library(move || {
-            let Some(l) = lib_w.upgrade() else { return };
-            refresh_lib(&l, &db, &controller);
-            l.window().show().ok();
-            if let Some(u) = ui_w.upgrade() {
-                u.window().hide().ok();
-            }
+            let Some(w) = ui_w.upgrade() else { return };
+            refresh_lib(&w, &db, &controller);
+            w.set_library_panel_show(true);
         });
     }
     {
@@ -1398,6 +1778,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             };
             strings_ui::apply_player(&u, next);
             i18n::set_ui_language(next);
+            // Menu rows are pushed from Rust, so they need the same refresh as the static
+            // strings.
+            u.set_context_items(ModelRc::new(VecModel::from(menus::player_menu(next))));
+            u.set_context_shortcuts(ModelRc::new(VecModel::from(menus::player_shortcuts(next))));
             // The sidebar read-outs carry translated fragments (scope label, filter
             // list), so they have to be rebuilt in the new language.
             let mut state = u.get_sidebar_state();
@@ -1734,6 +2118,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         }
         {
+            // Queue row menu: the same three actions the panel exposes per row, decided here
+            // so the panel stays a view.
+            let ui_weak = ui.as_weak();
+            let queue = Arc::clone(&queue);
+            let select = Rc::clone(&play_paths);
+            ui.on_queue_row_action(move |row, item| {
+                let items = queue.lock().unwrap().items().to_vec();
+                let Some(entry) = items.get(row as usize) else {
+                    log::warn!("queue menu on missing row {row}");
+                    return;
+                };
+                match menus::QueueMenuItem::from_index(item) {
+                    Some(menus::QueueMenuItem::PlayNext) => {
+                        let mut q = queue.lock().unwrap();
+                        let at = q.current_index().map_or(0, |index| index + 1);
+                        match q.insert(at, entry.clone()) {
+                            Ok(()) => {}
+                            Err(error) => log::error!("could not move row to next: {error}"),
+                        }
+                        if let Some(u) = ui_weak.upgrade() {
+                            library_ui::push_queue_rows(&u, &q);
+                        }
+                    }
+                    Some(menus::QueueMenuItem::PlayNow) => select(vec![entry.path.clone()]),
+                    Some(menus::QueueMenuItem::Remove) => {
+                        let mut q = queue.lock().unwrap();
+                        if let Err(error) = q.remove(row as usize) {
+                            log::error!("could not remove queue row {row}: {error}");
+                        }
+                        if let Some(u) = ui_weak.upgrade() {
+                            library_ui::push_queue_rows(&u, &q);
+                        }
+                    }
+                    None => log::warn!("unknown queue menu item {item}"),
+                }
+            });
+        }
+        {
             let ui_weak = ui.as_weak();
             let queue = Arc::clone(&queue);
             ui.on_queue_remove_at(move |index| {
@@ -1741,6 +2163,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let _ = q.remove(index as usize);
                 if let Some(u) = ui_weak.upgrade() {
                     library_ui::push_queue_rows(&u, &q);
+                }
+            });
+        }
+        {
+            // The panel asks once before emptying the queue, because the current item stops
+            // with it; this is the confirmed branch.
+            let ui_weak = ui.as_weak();
+            let queue = Arc::clone(&queue);
+            ui.on_queue_confirm_clear(move || {
+                let removed = {
+                    let mut q = queue.lock().unwrap();
+                    let count = q.len();
+                    q.clear();
+                    count
+                };
+                if let Some(u) = ui_weak.upgrade() {
+                    library_ui::push_queue_rows(&u, &queue.lock().unwrap());
+                    let message = i18n::translate(i18n::ui_language(), "queue.cleared")
+                        .replace("{count}", &removed.to_string());
+                    u.invoke_osd(SharedString::default(), SharedString::from(message));
                 }
             });
         }
@@ -1759,7 +2201,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let queue = Arc::clone(&queue);
             ui.on_queue_move(move |from, to| {
                 let mut q = queue.lock().unwrap();
-                let _ = q.move_item(from as usize, to as usize);
+                if let Err(error) = q.move_item(from as usize, to as usize) {
+                    log::error!("could not re-order the queue: {error}");
+                }
                 if let Some(u) = ui_weak.upgrade() {
                     library_ui::push_queue_rows(&u, &q);
                 }
@@ -3894,7 +4338,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // thing in either window. `Search`, `Back` and `Forward` used to all call
     // `open_library()`, which announced three distinct actions and performed one.
     let lib_nav = Rc::new(LibNav {
-        host: LibraryHost::StandaloneLibrary(lib.as_weak()),
+        standalone: lib.as_weak(),
         ui: ui.as_weak(),
         controller: Arc::clone(&lib_controller),
         db: Rc::clone(&db),
@@ -5047,14 +5491,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // showed the library, which stacked it behind Settings/Customize/Open.
     let auxiliary =
         args.settings || args.hotkeys || args.customize || args.open.is_some() || args.onboarding;
-    let show_player = !args.library
-        && (initial.is_some()
-            || args.subs_search
-            || args.sidebar.is_some()
-            || args.fullscreen
-            || !auxiliary);
+    let show_player = bare_library_launch
+        || (!args.library
+            && (initial.is_some()
+                || args.subs_search
+                || args.sidebar.is_some()
+                || args.fullscreen
+                || !auxiliary));
 
     if show_player {
+        if bare_library_launch {
+            ui.set_library_panel_show(true);
+        }
         ui.window().show().ok();
         if args.fullscreen {
             ui.window().set_fullscreen(true);
@@ -5086,7 +5534,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         ui.window().hide().ok();
     }
-    if args.library {
+    if args.library && !bare_library_launch {
         lib.window().show().ok();
     }
     // Slint's frameless player can report a scene one title-bar shorter than the real client
@@ -5170,6 +5618,166 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
     );
+
+    // The player context menu is rebuilt from the single table in `menus`, so its rows, their
+    // shortcuts and their icons always match `handle-context-action`.
+    {
+        let language = i18n::ui_language();
+        ui.set_context_items(ModelRc::new(VecModel::from(menus::player_menu(language))));
+        ui.set_context_shortcuts(ModelRc::new(VecModel::from(menus::player_shortcuts(
+            language,
+        ))));
+        ui.set_context_icons(ModelRc::new(VecModel::from(menus::player_icons())));
+    }
+
+    // Fill the browser menu once: the same table the action handler matches on.
+    {
+        let language = i18n::ui_language();
+        let labels = menus::menu_labels(menus::MenuContext::Browser, None, language);
+        lib.set_toolbar_menu_labels(ModelRc::new(VecModel::from(labels)));
+        lib.set_toolbar_menu_icons(ModelRc::new(VecModel::from(menus::menu_icons(
+            menus::MenuContext::Browser,
+        ))));
+    }
+
+    // One wiring value for every library menu (browser, file row, stream row): the menus share
+    // a command set, so the handlers only have to ask `menus::menu_action` what was clicked.
+    let menu_wiring = Rc::new(LibraryCommands {
+        lib_w: lib.as_weak(),
+        controller: Arc::clone(&lib_controller),
+        db: Rc::clone(&db),
+        play: Rc::clone(&play_paths),
+        queue: Arc::clone(&queue),
+        ui_w: ui.as_weak(),
+        settings_w: settings_win.as_weak(),
+        customize_w: customize_win.as_weak(),
+        extensions: media_extensions.clone(),
+    });
+    // ---- WP-04: browser context menus, the drag chip message and the queue confirmation ----
+    //
+    // The browser has no playlists yet, so its menus never offer one; every entry either
+    // performs a real action on the row it was opened on or is absent.
+    {
+        let lib_w = lib.as_weak();
+        let controller = Arc::clone(&lib_controller);
+        lib.on_row_menu_opened(move |index| {
+            let entry = controller.lock().unwrap().entry(index as usize).cloned();
+            let Some(w) = lib_w.upgrade() else { return };
+            let Some(entry) = entry else {
+                w.set_row_menu_labels(ModelRc::default());
+                w.set_row_menu_icons(ModelRc::default());
+                return;
+            };
+            // The row decides its own list: a local file and a network stream can do
+            // different things, so they never share one menu (G-17).
+            let context = menus::row_context(&entry);
+            let labels = menus::menu_labels(context, Some(&entry), i18n::ui_language());
+            w.set_row_menu_title(SharedString::from(entry.title.clone()));
+            w.set_row_menu_labels(ModelRc::new(VecModel::from(labels)));
+            w.set_row_menu_icons(ModelRc::new(VecModel::from(menus::menu_icons(context))));
+        });
+    }
+    {
+        let wiring = Rc::clone(&menu_wiring);
+        lib.on_row_menu_action(move |_, index, item| {
+            let entry = wiring
+                .controller
+                .lock()
+                .unwrap()
+                .entry(index as usize)
+                .cloned();
+            let Some(entry) = entry else {
+                log::warn!("row menu action {item} on removed row {index}");
+                return;
+            };
+            // The list the user saw came from this row's context, so the index resolves
+            // against that same context instead of one global item order.
+            let context = menus::row_context(&entry);
+            match menus::menu_action(context, item) {
+                Some(menus::MenuAction::PlayNow) => {
+                    wiring.queue.lock().unwrap().clear();
+                    if let Some(u) = wiring.ui_w.upgrade() {
+                        library_ui::push_queue_rows(&u, &wiring.queue.lock().unwrap());
+                    }
+                    (wiring.play)(vec![entry.path.clone()]);
+                }
+                Some(menus::MenuAction::AddToQueue) => {
+                    let mut q = wiring.queue.lock().unwrap();
+                    q.enqueue(library_ui::item_from_entry(&entry));
+                    if let Some(u) = wiring.ui_w.upgrade() {
+                        library_ui::push_queue_rows(&u, &q);
+                    }
+                }
+                Some(menus::MenuAction::TogglePin) => {
+                    let mut guard = wiring.controller.lock().unwrap();
+                    match guard.toggle_pin(&wiring.db, index as usize) {
+                        Ok(pinned) => log::info!("pinned={pinned} {}", entry.path.display()),
+                        Err(error) => log::error!("could not toggle pin: {error}"),
+                    }
+                    // refresh_lib re-locks the controller, so the guard must go first.
+                    drop(guard);
+                    if let Some(w) = wiring.lib_w.upgrade() {
+                        refresh_lib(&w, &wiring.db, &wiring.controller);
+                    }
+                }
+                Some(menus::MenuAction::ShowInFolder) => {
+                    reveal_in_explorer(&entry.path, i18n::ui_language());
+                }
+                Some(action) => run_library_command(action, &wiring),
+                None => log::warn!("unknown row menu item {item} for {context:?}"),
+            }
+        });
+    }
+    {
+        let wiring = Rc::clone(&menu_wiring);
+        lib.on_toolbar_menu_action(move |item| {
+            match menus::menu_action(menus::MenuContext::Browser, item) {
+                Some(action) => run_library_command(action, &wiring),
+                None => log::warn!("item {item} is not on the browser menu"),
+            }
+        });
+    }
+    {
+        // The chip answers "what happens if I drop here?"; letting go away from it cancels
+        // silently, so only a real pick reaches the player.
+        let lib_w = lib.as_weak();
+        let controller = Arc::clone(&lib_controller);
+        let play = Rc::clone(&play_paths);
+        let queue = Arc::clone(&queue);
+        let ui_w = ui.as_weak();
+        lib.on_drag_picked(move |item, index| {
+            let entry = controller.lock().unwrap().entry(index as usize).cloned();
+            let Some(entry) = entry else { return };
+            match menus::DropTarget::from_index(item) {
+                Some(menus::DropTarget::Play) => {
+                    queue.lock().unwrap().clear();
+                    play(vec![entry.path.clone()]);
+                }
+                Some(menus::DropTarget::AddToQueue) => {
+                    let mut q = queue.lock().unwrap();
+                    q.enqueue(library_ui::item_from_entry(&entry));
+                    if let Some(u) = ui_w.upgrade() {
+                        library_ui::push_queue_rows(&u, &q);
+                    }
+                }
+                Some(menus::DropTarget::Stream) => {
+                    // Only a stream can be opened as a stream; anything else says so instead
+                    // of silently doing nothing.
+                    if entry.is_stream() {
+                        queue.lock().unwrap().clear();
+                        play(vec![entry.path.clone()]);
+                    } else if let Some(w) = lib_w.upgrade() {
+                        let message = menus::drop_rejection(&entry, i18n::ui_language());
+                        w.set_drop_hint(SharedString::from(message));
+                    }
+                }
+                None => log::warn!("unknown drop target {item}"),
+            }
+        });
+        // Releasing the button dismisses the chip: nothing was chosen, nothing to say.
+        lib.on_drag_cancelled(|| {});
+    }
+
     logging::stage("event-loop-start");
     slint::run_event_loop()?;
     logging::stage("event-loop-end");

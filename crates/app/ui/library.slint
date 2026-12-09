@@ -8,6 +8,7 @@ import { Strings } from "strings.slint";
 import {
     Keys, VfmIconButton, VfmButton, VfmSearchField, VfmBreadcrumb, VfmTabs,
     VfmListRow, VfmGridItem, VfmScrollBar, VfmDropdown, VfmTooltip, VfmSeekBar,
+    VfmContextMenu, VfmQueuePopup,
 } from "components.slint";
 
 // One row handed from Rust to Slint. Mirrors core::library::LibraryEntry.
@@ -47,6 +48,26 @@ export component QueuePanel inherits Rectangle {
     callback move-row(int, int);
     callback clear();
     callback close();
+    // WP-04 additions: a per-row menu, a pending clear confirmation and drag re-ordering.
+    callback row-action(int, int);
+    callback confirm-clear();
+
+    property <int> drag-from: -1;
+    property <int> drop-at: -1;
+    in-out property <bool> confirm-open: false;
+    in-out property <int> menu-row: -1;
+    in-out property <length> menu-x: 0px;
+    in-out property <length> menu-y: 0px;
+    property <[string]> row-menu-labels: [
+        Strings.s_queue_play_next, Strings.s_queue_now_playing, Strings.s_queue_remove,
+        Strings.s_action_playlist,
+    ];
+    property <[image]> row-menu-icons: [
+        @image-url("../../../assets/icons/control/next.svg"),
+        @image-url("../../../assets/icons/control/play.svg"),
+        @image-url("../../../assets/icons/control/close.svg"),
+        @image-url("../../../assets/icons/control/playlists.svg"),
+    ];
 
     width: Theme.menu-width + 40px;
     height: max(0px, root.view-height - Theme.player-topbar-height - root.bottombar-height - 2 * Theme.space-2);
@@ -110,6 +131,7 @@ export component QueuePanel inherits Rectangle {
         }
 
         // Scrollable queue rows (virtualised by Rust: only the visible window is populated).
+        // Pressing a row's leading grip starts a re-order; releasing on another row moves it.
         Flickable {
             content-height: max(self.height, root.rows.length * (Theme.control-height-lg + Theme.space-1));
             VerticalLayout {
@@ -118,12 +140,34 @@ export component QueuePanel inherits Rectangle {
                     height: Theme.control-height-lg;
                     border-radius: Theme.radius-md;
                     background: row.playing ? Theme.accent-soft : (rowtouch.has-hover ? Theme.bg-surface : transparent);
-                    border-width: row.playing ? Theme.focus-width : 0px;
+                    border-width: (row.playing || i == root.drop-at) ? Theme.focus-width : 0px;
                     border-color: Theme.accent;
+                    opacity: i == root.drag-from ? 0.5 : 1.0;
 
                     rowtouch := TouchArea {
                         width: 100%; height: 100%;
-                        clicked => { root.play-at(i); }
+                        mouse-cursor: pointer;
+                        clicked => {
+                            // A press-release on the destination commits the re-order.
+                            root.play-at(i);
+                        }
+                        moved => { if (self.pressed && root.drag-from >= 0) { root.drop-at = i; } }
+                        pointer-event(event) => {
+                            if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                                root.menu-row = i;
+                                root.menu-x = self.mouse-x + rowtouch.absolute-position.x;
+                                root.menu-y = self.mouse-y + rowtouch.absolute-position.y;
+                            }
+                            // Releasing over another row commits the re-order; releasing on the
+                            // row itself (a plain click) just plays it.
+                            if (event.kind == PointerEventKind.up && root.drag-from >= 0) {
+                                let from = root.drag-from;
+                                let to = i;
+                                root.drag-from = -1;
+                                root.drop-at = -1;
+                                if (from != to) { root.move-row(from, to); }
+                            }
+                        }
                     }
 
                     HorizontalLayout {
@@ -131,11 +175,37 @@ export component QueuePanel inherits Rectangle {
                         padding-right: Theme.space-1;
                         spacing: Theme.space-2;
                         Rectangle {
+                            layout-order: Theme.rtl ? 5 : 0;
+                            width: Theme.icon-size-md; height: 100%;
+                            background: transparent;
+                            Image {
+                                width: Theme.icon-size-sm; height: Theme.icon-size-sm;
+                                y: (parent.height - self.height) / 2;
+                                source: @image-url("../../../assets/icons/control/more.svg");
+                                colorize: Theme.text-secondary;
+                            }
+                            // A thin grip: holding it starts the re-order, a plain click elsewhere
+                            // still plays the row and drags nothing.
+                            grip := TouchArea {
+                                x: 0; y: 0;
+                                width: 50%; height: 100%;
+                                mouse-cursor: grab;
+                                moved => {
+                                    if (self.pressed && root.drag-from != i) {
+                                        root.drag-from = i;
+                                        root.drop-at = i;
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            layout-order: Theme.rtl ? 4 : 1;
                             width: Theme.icon-size-sm; height: Theme.icon-size-sm;
                             border-radius: Theme.radius-pill;
                             background: row.playing ? Theme.accent : Theme.text-secondary;
                         }
                         VerticalLayout {
+                            layout-order: Theme.rtl ? 3 : 2;
                             horizontal-stretch: 1;
                             Text {
                                 text: row.title;
@@ -150,9 +220,11 @@ export component QueuePanel inherits Rectangle {
                                 color: Theme.text-secondary;
                                 font-family: Theme.font;
                                 font-size: Theme.text-1;
+                                horizontal-alignment: Theme.rtl ? right : left;
                             }
                         }
                         VfmIconButton {
+                            layout-order: Theme.rtl ? 2 : 3;
                             size: Theme.control-height-sm; glyph-size: Theme.icon-size-sm;
                             icon: @image-url("../../../assets/icons/control/close.svg");
                             tooltip-text: Strings.s_queue_remove;
@@ -174,6 +246,71 @@ export component QueuePanel inherits Rectangle {
             horizontal-stretch: 1;
         }
     }
+
+    // The per-row menu; Rust decides what each entry does for the row it was opened on.
+    VfmContextMenu {
+        x: clamp(root.menu-x, Theme.space-2, max(Theme.space-2, root.width - self.width - Theme.space-2));
+        y: clamp(root.menu-y, Theme.space-2, max(Theme.space-2, root.height - self.height - Theme.space-2));
+        width: Theme.menu-width;
+        item-count: root.row-menu-labels.length;
+        items: root.row-menu-labels;
+        icons: root.row-menu-icons;
+        menu-max-height: max(0px, root.height - 2 * Theme.space-2);
+        show: root.menu-row >= 0;
+        item-clicked(i) => { root.row-action(root.menu-row, i); root.menu-row = -1; }
+    }
+
+    // Clearing the queue stops the current item too, so it asks once, inline.
+    if root.confirm-open: Rectangle {
+        x: 0; y: 0; width: 100%; height: 100%;
+        background: Theme.bg-overlay;
+        z: 2;
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: min(Theme.dialog-width, parent.width - Theme.space-5);
+            height: 156px;
+            border-radius: Theme.radius-xl;
+            border-width: Theme.border-width;
+            border-color: Theme.border-default;
+            background: Theme.bg-elevated;
+            VerticalLayout {
+                padding: Theme.space-4;
+                spacing: Theme.space-3;
+                Text {
+                    text: Strings.s_queue_clear;
+                    color: Theme.text-primary;
+                    font-family: Theme.font;
+                    font-size: Theme.text-4;
+                    font-weight: 600;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                }
+                Text {
+                    text: Strings.s_queue_clear_hint;
+                    color: Theme.text-secondary;
+                    font-family: Theme.font;
+                    font-size: Theme.text-2;
+                    wrap: word-wrap;
+                    horizontal-alignment: Theme.rtl ? right : left;
+                    vertical-stretch: 1;
+                }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    VfmButton {
+                        layout-order: Theme.rtl ? 1 : 0;
+                        text: Strings.s_action_cancel;
+                        clicked => { root.confirm-open = false; }
+                    }
+                    VfmButton {
+                        layout-order: Theme.rtl ? 0 : 1;
+                        text: Strings.s_queue_clear;
+                        primary: true;
+                        clicked => { root.confirm-open = false; root.confirm-clear(); }
+                    }
+                }
+            }
+        }
+    }
 }
 
 
@@ -183,6 +320,9 @@ export component QueuePanel inherits Rectangle {
 // today and the player can host it later with the same state and callbacks.
 // ---------------------------------------------------------------------------
 export component LibraryPanel inherits Rectangle {
+    in property <bool> embedded: false;
+    property <length> content-top-inset: root.embedded ? 0px : Theme.player-topbar-height;
+    property <length> content-bottom-inset: root.embedded ? 0px : Theme.control-height-lg;
     in-out property <[MediaRow]> rows;
     in-out property <[string]> sidebar-items: [
         Strings.s_library_home, Strings.s_library_videos, Strings.s_library_music,
@@ -222,9 +362,48 @@ export component LibraryPanel inherits Rectangle {
     in-out property <bool> focus-search: false;
     out property <bool> search-focused <=> search-field.field-focused;
 
-    property <bool> narrow-toolbar: root.width < 1200px;
-    property <length> toolbar-sort-width: root.narrow-toolbar ? 120px : 160px;
-    property <length> toolbar-search-width: root.narrow-toolbar ? 120px : 220px;
+    // WP-04: drag-to-add chip and context menus. Row i is dragged or right-clicked; the
+    // overlay menu floats next to the row so the list itself stays uncluttered.
+    in-out property <int> drag-index: -1;
+    in-out property <int> menu-index: -1;
+    in-out property <length> menu-x: 0px;
+    in-out property <length> menu-y: 0px;
+    // The right-click menu floats exactly where the user clicked (window coordinates; the
+    // panel is anchored at the window origin in both hosts).
+    in-out property <length> menu-anchor-x: 0px;
+    in-out property <length> menu-anchor-y: 0px;
+    // The drag chip follows the pointer while a row is held down.
+    property <bool> drag-popup-show: root.drag-index >= 0;
+    // The chip offers exactly the actions the drop handler performs (menus::DropTarget). A
+    // playlist target is not offered because the browser has no playlists yet.
+    property <[string]> drag-popup-labels: [
+        Strings.s_action_play_now, Strings.s_queue_add_to, Strings.s_drop_stream,
+    ];
+    property <[image]> drag-popup-icons: [
+        @image-url("../../../assets/icons/control/play.svg"),
+        @image-url("../../../assets/icons/control/queue.svg"),
+        @image-url("../../../assets/icons/control/network.svg"),
+    ];
+    // Row menu, rebuilt for the row the user right-clicked.
+    in-out property <string> row-menu-title: "";
+    in-out property <[string]> row-menu-labels: [];
+    in-out property <[image]> row-menu-icons: [];
+    // Toolbar menu: browser-level actions. Rust owns the list (labels + icons) so the menu can
+    // never offer something the browser cannot do.
+    in-out property <[string]> toolbar-menu-labels;
+    in-out property <[image]> toolbar-menu-icons;
+
+    in-out property <bool> toolbar-menu-open: false;
+
+    callback drag-picked(int);
+    callback drag-cancelled();
+    callback row-menu-opened(int);
+    callback row-menu-action(string, int);
+    callback toolbar-menu-action(int);
+
+    property <bool> narrow-toolbar: root.width < 4 * Theme.menu-width;
+    property <length> toolbar-sort-width: root.narrow-toolbar ? 96px : 160px;
+    property <length> toolbar-search-width: root.narrow-toolbar ? 96px : 220px;
 
     // A shortcut raised `focus-search`; take the panel focus first so the caret can reach
     // the field even when nothing in the library was focused yet.
@@ -240,9 +419,9 @@ export component LibraryPanel inherits Rectangle {
 
         // ---- left sidebar ----
         Rectangle {
-            x: Theme.rtl ? parent.width - Theme.menu-width : 0px; y: Theme.player-topbar-height;
+            x: Theme.rtl ? parent.width - Theme.menu-width : 0px; y: root.content-top-inset;
             width: Theme.menu-width;
-            height: parent.height - Theme.player-topbar-height - Theme.control-height-lg;
+            height: parent.height - root.content-top-inset - root.content-bottom-inset;
             background: Theme.bg-surface;
 
             // right divider
@@ -309,10 +488,25 @@ export component LibraryPanel inherits Rectangle {
 
         // ---- main content ----
         Rectangle {
-            x: Theme.rtl ? 0px : Theme.menu-width; y: Theme.player-topbar-height;
+            x: Theme.rtl ? 0px : Theme.menu-width; y: root.content-top-inset;
             width: parent.width - Theme.menu-width;
-            height: parent.height - Theme.player-topbar-height - Theme.control-height-lg;
+            height: parent.height - root.content-top-inset - root.content-bottom-inset;
             background: Theme.bg-base;
+
+            // Right-click inside the browser body (not on a row) opens the toolbar menu:
+            // the actions the browser itself performs, instead of the video commands.
+            TouchArea {
+                width: 100%; height: 100%;
+                pointer-event(event) => {
+                    if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                        root.menu-index = -1;
+                        root.menu-anchor-x = self.mouse-x + self.absolute-position.x;
+                        root.menu-anchor-y = self.mouse-y + self.absolute-position.y;
+                        root.drag-index = -1;
+                        root.toolbar-menu-open = true;
+                    }
+                }
+            }
 
             VerticalLayout {
                 spacing: 0px;
@@ -324,6 +518,7 @@ export component LibraryPanel inherits Rectangle {
                         padding-right: Theme.space-3;
                         spacing: Theme.space-2;
                         VfmIconButton {
+                            layout-order: Theme.rtl ? 10 : 0;
                             size: Theme.control-height-sm; glyph-size: Theme.icon-size-sm;
                             icon: Theme.rtl ? @image-url("../../../assets/icons/control/chevron-right.svg") : @image-url("../../../assets/icons/control/chevron-left.svg");
                             tooltip-text: Strings.s_action_previous;
@@ -331,6 +526,7 @@ export component LibraryPanel inherits Rectangle {
                             clicked => { root.back(); }
                         }
                         VfmIconButton {
+                            layout-order: Theme.rtl ? 9 : 1;
                             size: Theme.control-height-sm; glyph-size: Theme.icon-size-sm;
                             icon: Theme.rtl ? @image-url("../../../assets/icons/control/chevron-left.svg") : @image-url("../../../assets/icons/control/chevron-right.svg");
                             tooltip-text: Strings.s_action_next;
@@ -338,6 +534,7 @@ export component LibraryPanel inherits Rectangle {
                             clicked => { root.forward(); }
                         }
                         if !root.narrow-toolbar: Text {
+                            layout-order: Theme.rtl ? 8 : 2;
                             text: root.breadcrumb;
                             color: Theme.text-secondary;
                             font-family: Theme.font;
@@ -348,13 +545,15 @@ export component LibraryPanel inherits Rectangle {
                             horizontal-alignment: Theme.rtl ? right : left;
                         }
                         VfmDropdown {
+                            layout-order: Theme.rtl ? 7 : 3;
                             width: root.toolbar-sort-width;
                             options: root.sort-options;
                             current-index <=> root.sort-index;
                             selected(i) => { root.sort-changed(i); }
                         }
-                        Rectangle { horizontal-stretch: 1; }
+                        Rectangle { layout-order: Theme.rtl ? 6 : 4; horizontal-stretch: 1; }
                         search-field := VfmSearchField {
+                            layout-order: 5;
                             width: root.toolbar-search-width;
                             placeholder: Strings.s_library_search_placeholder;
                             text <=> root.search-text;
@@ -363,6 +562,7 @@ export component LibraryPanel inherits Rectangle {
                             cleared => { root.search-changed(""); }
                         }
                         VfmIconButton {
+                            layout-order: Theme.rtl ? 4 : 6;
                             size: Theme.control-height-sm; glyph-size: Theme.icon-size-sm;
                             icon: @image-url("../../../assets/icons/control/grid.svg");
                             tooltip-text: Strings.s_library_view_grid;
@@ -370,6 +570,7 @@ export component LibraryPanel inherits Rectangle {
                             clicked => { root.view-changed(0); }
                         }
                         VfmIconButton {
+                            layout-order: Theme.rtl ? 3 : 7;
                             size: Theme.control-height-sm; glyph-size: Theme.icon-size-sm;
                             icon: @image-url("../../../assets/icons/control/list.svg");
                             tooltip-text: Strings.s_library_view_list;
@@ -378,6 +579,7 @@ export component LibraryPanel inherits Rectangle {
                             clicked => { root.view-changed(1); }
                         }
                         VfmIconButton {
+                            layout-order: Theme.rtl ? 2 : 8;
                             size: Theme.control-height-sm; glyph-size: Theme.icon-size-sm;
                             icon: @image-url("../../../assets/icons/control/info.svg");
                             tooltip-text: Strings.s_library_view_detail;
@@ -386,6 +588,7 @@ export component LibraryPanel inherits Rectangle {
                             clicked => { root.view-changed(2); }
                         }
                         VfmIconButton {
+                            layout-order: Theme.rtl ? 1 : 9;
                             size: Theme.control-height-sm; glyph-size: Theme.icon-size-sm;
                             icon: @image-url("../../../assets/icons/control/browse.svg");
                             tooltip-text: Strings.s_library_add_folder;
@@ -393,6 +596,7 @@ export component LibraryPanel inherits Rectangle {
                             clicked => { root.add-folder(); }
                         }
                         VfmIconButton {
+                            layout-order: Theme.rtl ? 0 : 10;
                             size: Theme.control-height-sm; glyph-size: Theme.icon-size-sm;
                             icon: @image-url("../../../assets/icons/control/add.svg");
                             tooltip-text: Strings.s_library_add_file;
@@ -411,12 +615,14 @@ export component LibraryPanel inherits Rectangle {
                         padding-right: Theme.space-3;
                         spacing: Theme.space-2;
                         VfmSearchField {
+                            layout-order: Theme.rtl ? 1 : 0;
                             width: 320px;
                             placeholder: root.input-mode == 1 ? Strings.s_library_add_folder
                                 : (root.input-mode == 2 ? Strings.s_library_add_file : Strings.s_library_network_url);
                             text <=> root.network-url;
                         }
                         VfmButton {
+                            layout-order: Theme.rtl ? 0 : 1;
                             text: Strings.s_library_open_stream;
                             primary: true;
                             clicked => { root.submit-path(root.network-url); }
@@ -476,12 +682,40 @@ export component LibraryPanel inherits Rectangle {
                                         return accept;
                                     }
                                     if event.text == " " { root.selected-index = i; return accept; }
+                                    // Shift+F10 / the Windows Menu key open this row's menu in
+                                    // place of the pointer, anchored on the row itself.
+                                    if (Keys.is-menu(event.text)) {
+                                        root.selected-index = i;
+                                        root.menu-index = i;
+                                        root.menu-anchor-x = self.absolute-position.x
+                                            + (Theme.rtl ? self.width - Theme.menu-width : 0px);
+                                        root.menu-anchor-y = self.absolute-position.y + self.height;
+                                        root.row-menu-opened(i);
+                                        return accept;
+                                    }
                                     reject
                                 }
                                 rowhover := TouchArea {
                                     width: 100%; height: 100%;
-                                    clicked => { root.selected-index = i; }
-                                    double-clicked => { root.open-row(i); }
+                                    mouse-cursor: pointer;
+                                    clicked => { root.selected-index = i; root.drag-index = -1; }
+                                    double-clicked => { root.open-row(i); root.drag-index = -1; }
+                                    moved => {
+                                        // Held and moving away from the row: offer the actions the
+                                        // user can drop onto instead of silently re-ordering.
+                                        if (self.pressed && root.drag-index < 0) { root.drag-index = i; }
+                                    }
+                                    pointer-event(event) => {
+                                        if (event.button == PointerEventButton.right
+                                            && event.kind == PointerEventKind.down) {
+                                            root.menu-index = i;
+                                            root.menu-anchor-x = self.mouse-x + rowhover.absolute-position.x;
+                                            root.menu-anchor-y = self.mouse-y + rowhover.absolute-position.y;
+                                            // Rust decides which items this row's context offers
+                                            // (file vs stream) and fills the labels below it.
+                                            root.row-menu-opened(i);
+                                        }
+                                    }
                                 }
                             }
                             HorizontalLayout {
@@ -489,6 +723,7 @@ export component LibraryPanel inherits Rectangle {
                                 padding-right: Theme.space-2;
                                 spacing: Theme.space-3;
                                 Rectangle {
+                                    layout-order: Theme.rtl ? 4 : 0;
                                     width: Theme.icon-size-md; height: Theme.icon-size-md;
                                     Image {
                                         width: 100%; height: 100%;
@@ -498,6 +733,7 @@ export component LibraryPanel inherits Rectangle {
                                     }
                                 }
                                 VerticalLayout {
+                                    layout-order: Theme.rtl ? 3 : 1;
                                     horizontal-stretch: 1;
                                     Text {
                                         text: row.title;
@@ -517,6 +753,7 @@ export component LibraryPanel inherits Rectangle {
                                     }
                                 }
                                 Text {
+                                    layout-order: 2;
                                     text: row.duration;
                                     color: Theme.text-secondary;
                                     font-family: Theme.font;
@@ -524,6 +761,7 @@ export component LibraryPanel inherits Rectangle {
                                     vertical-alignment: center;
                                 }
                                 VfmIconButton {
+                                    layout-order: Theme.rtl ? 1 : 3;
                                     size: Theme.control-height-sm; glyph-size: Theme.icon-size-sm;
                                     icon: @image-url("../../../assets/icons/control/queue.svg");
                                     tooltip-text: Strings.s_queue_add_to;
@@ -531,6 +769,7 @@ export component LibraryPanel inherits Rectangle {
                                     clicked => { root.add-to-queue(i); }
                                 }
                                 VfmIconButton {
+                                    layout-order: Theme.rtl ? 0 : 4;
                                     size: Theme.control-height-sm; glyph-size: Theme.icon-size-sm;
                                     icon: row.pinned ? @image-url("../../../assets/icons/control/check.svg") : @image-url("../../../assets/icons/control/more.svg");
                                     tooltip-text: Strings.s_library_pinned;
@@ -581,11 +820,13 @@ export component LibraryPanel inherits Rectangle {
                                 alignment: center;
                                 spacing: Theme.space-2;
                                 VfmButton {
+                                    layout-order: Theme.rtl ? 1 : 0;
                                     text: Strings.s_action_open_media;
                                     primary: true;
                                     clicked => { root.add-file(); }
                                 }
                                 VfmButton {
+                                    layout-order: Theme.rtl ? 0 : 1;
                                     text: Strings.s_library_add_folder;
                                     clicked => { root.add-folder(); }
                                 }
@@ -593,6 +834,55 @@ export component LibraryPanel inherits Rectangle {
                         }
                     }
             }
+        }
+
+        // ---------- WP-04: drag actions, row menu, browser toolbar menu ----------
+        if root.drag-popup-show: VfmQueuePopup {
+            show: root.drag-popup-show;
+            view-width: root.width;
+            chip-width: 0px;
+            hint-text: "";
+            labels: root.drag-popup-labels;
+            icons: root.drag-popup-icons;
+            picked(i) => { root.drag-picked(i); }
+        }
+
+        if root.menu-index >= 0: Rectangle {
+            x: clamp(root.menu-anchor-x, Theme.space-2, max(Theme.space-2, root.width - Theme.menu-width - Theme.space-2));
+            y: clamp(root.menu-anchor-y, Theme.space-2, max(Theme.space-2, root.height - 20px));
+            width: Theme.menu-width;
+            height: 0px;
+            background: transparent;
+            // A declared width/height keeps the anchor rectangle measurable; the menu paints
+            // itself over it and clips to the window.
+            VfmContextMenu {
+                x: 0px; y: 0px;
+                width: Theme.menu-width;
+                item-count: root.row-menu-labels.length;
+                items: root.row-menu-labels;
+                icons: root.row-menu-icons;
+                menu-max-height: max(0px, root.height - 2 * Theme.space-2);
+                show: true;
+                item-clicked(i) => {
+                    root.menu-index = -1;
+                    root.row-menu-action(root.row-menu-title, i);
+                }
+                dismissed => { root.menu-index = -1; }
+            }
+        }
+
+        VfmContextMenu {
+            x: clamp(root.menu-anchor-x, Theme.space-2, max(Theme.space-2, root.width - Theme.menu-width - Theme.space-2));
+            y: clamp(root.menu-anchor-y, Theme.space-2, max(Theme.space-2, root.height - Theme.menu-row-height * 6));
+            item-count: root.toolbar-menu-labels.length;
+            items: root.toolbar-menu-labels;
+            icons: root.toolbar-menu-icons;
+            show: root.toolbar-menu-open;
+            item-clicked(i) => {
+                root.toolbar-menu-open = false;
+                root.toolbar-menu-action(i);
+            }
+            dismissed => { root.toolbar-menu-open = false; }
         }
     }
 }
@@ -630,6 +920,10 @@ export component LibraryWindow inherits Window {
     in-out property <int> view-mode <=> panel.view-mode;
     in-out property <int> selected-index <=> panel.selected-index;
     in-out property <int> sidebar-index <=> panel.sidebar-index;
+    // Row menu contents, filled by Rust when a row is right-clicked (empty = no menu).
+    in-out property <string> row-menu-title <=> panel.row-menu-title;
+    in-out property <[string]> row-menu-labels <=> panel.row-menu-labels;
+    in-out property <[image]> row-menu-icons <=> panel.row-menu-icons;
     in property <bool> can-go-back: false;
     in property <bool> can-go-forward: false;
 
@@ -661,6 +955,15 @@ export component LibraryWindow inherits Window {
     callback minimize();
     callback toggle-maximize();
     callback pin-row(int);
+    in-out property <bool> toolbar-menu-open <=> panel.toolbar-menu-open;
+    in-out property <[string]> toolbar-menu-labels <=> panel.toolbar-menu-labels;
+    in-out property <[image]> toolbar-menu-icons <=> panel.toolbar-menu-icons;
+    in-out property <bool> queue-confirm-open;
+    callback drag-picked(int, int);
+    callback drag-cancelled();
+    callback row-menu-opened(int);
+    callback row-menu-action(string, int, int);
+    callback toolbar-menu-action(int);
     // Dropping a file or folder anywhere on the library imports and plays it, so the default
     // screen (the library) accepts drops exactly like the player does.
     pure callback accepts-drop(data-transfer) -> bool;
@@ -723,6 +1026,13 @@ export component LibraryWindow inherits Window {
             add-file => { root.add-file(); }
             submit-path(s) => { root.submit-path(s); }
             pin-row(i) => { root.pin-row(i); }
+            // WP-04: the browser body owns the drag chip and the two menus; the window
+            // forwards what the user picked to Rust, which owns every real action.
+            drag-picked(i) => { root.drag-picked(i, panel.drag-index); }
+            drag-cancelled => { root.drag-cancelled(); }
+            row-menu-opened(i) => { root.row-menu-opened(i); }
+            row-menu-action(title, i) => { root.row-menu-action(title, panel.menu-index, i); }
+            toolbar-menu-action(i) => { root.toolbar-menu-action(i); }
         }
 
         // ---- custom title bar (matches the player; no native white border at the bottom) ----
