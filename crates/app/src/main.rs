@@ -2913,6 +2913,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let _ = slint::quit_event_loop();
         });
     }
+    {
+        // F9: closing the player (title-bar X, Alt+F4, WM_CLOSE) must end the process.
+        // Slint's default close response is HideWindow, so before this handler the window
+        // vanished and the app stayed alive with every window hidden - indistinguishable
+        // from a hung background process. One recorded quit path: stop the event loop,
+        // then let the window hide. If the loop refuses to stop, keep the window visible
+        // instead of hiding the app into a state the user cannot reach.
+        ui.window()
+            .on_close_requested(|| match slint::quit_event_loop() {
+                Ok(()) => slint::CloseRequestResponse::HideWindow,
+                Err(error) => {
+                    log::error!("quit on close-requested failed: {error}");
+                    slint::CloseRequestResponse::KeepWindowShown
+                }
+            });
+    }
 
     // Shared drop intake. Both windows use it so a video dropped on the library behaves exactly
     // like one dropped on the player. All decisions come from the tested core classifier.

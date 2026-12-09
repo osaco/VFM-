@@ -1,5 +1,12 @@
 # Close-safety investigation
 
+> **2026-12-09 status note (merge/v2 tree).** This campaign does not cover the merged tree
+> as it stood on 2026-12-09: `WM_CLOSE` on the visible player only hid the window and the
+> process survived (every window hidden). Root cause and fix: F9 in
+> [`PHASE1-2026-12-09.md`](PHASE1-2026-12-09.md) (`on_close_requested` now ends the loop).
+> The method below still applies; re-run it after any close-path change. Post-fix run on
+> this binary: 15/15 clean (playing/paused/ended, exit code 0).
+
 **Question:** an earlier campaign saw 2 of 40 closes exit with `0xFFFFFFFF` — was that an
 in-process crash, a teardown bug, or external interference? And is the
 `SetWindowSubclass`/`RemoveWindowSubclass` rewrite needed?

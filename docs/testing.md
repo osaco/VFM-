@@ -443,6 +443,27 @@ Full method, per-state rates and the decision about the WndProc rewrite:
 0/200 playing, 0/200 paused, 3/200 ended (all our own 40 s kill, not crashes),
 0/200 mid-drag-and-drop, and **zero** `0xFFFFFFFF`; 500 further `ended` runs were clean.
 
+> That campaign was inherited; it does not cover the merged tree. On 2026-12-09 `WM_CLOSE`
+> hid the player and the process survived. F9 fix and post-fix evidence (15/15 clean):
+> [`audit/PHASE1-2026-12-09.md`](audit/PHASE1-2026-12-09.md).
+
+### Quit path (F9)
+
+```powershell
+# idle player: must print RESULT: PASS - exit_code=0 and event-loop-end/shutdown-complete
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/probe-quit.ps1
+
+# while a file is playing (any media path)
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/probe-quit.ps1 `
+    -Media 'docs\audit\evidence\banking-2026-12-06\clipA.mp4' -SettleSeconds 8
+```
+
+Exit `0` = the process exited on its own; `1` = it survived `WM_CLOSE` (F9 regression);
+`2` = the player window never appeared. The script reads the real exit code with
+`GetExitCodeProcess` because `Start-Process -PassThru` leaves `.ExitCode` null on Windows
+PowerShell 5.1. `tools/close_stress.py` remains the per-state campaign.
+
+
 Prove the dump path itself works (`DumpType` 2, full memory):
 
 ```powershell
