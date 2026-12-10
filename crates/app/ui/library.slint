@@ -410,6 +410,7 @@ export component LibraryPanel inherits Rectangle {
     changed focus-search => {
         if root.focus-search {
             keys.focus();
+            search-field.focus-input();
             root.focus-search = false;
         }
     }
@@ -557,7 +558,6 @@ export component LibraryPanel inherits Rectangle {
                             width: root.toolbar-search-width;
                             placeholder: Strings.s_library_search_placeholder;
                             text <=> root.search-text;
-                            focus-request: root.focus-search;
                             edited(text) => { root.search-changed(text); }
                             cleared => { root.search-changed(""); }
                         }

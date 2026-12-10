@@ -1278,14 +1278,11 @@ export component VfmSearchField inherits Rectangle {
     in property <string> placeholder;
     callback edited(string);
     callback cleared();
-    // Raised by an app-level shortcut (Ctrl+F) to drop the caret into this field.
-    in property <bool> focus-request: false;
     out property <bool> field-focused <=> input.has-focus;
-    changed focus-request => {
-        if self.focus-request {
-            input.focus();
-        }
-    }
+    // The panel's Search shortcut drops the caret here. A public function, not a property
+    // pulse: the panel resets its `focus-search` flag in the same handler, so a one-shot
+    // binding on it could be reset before this component ever observed `true`.
+    public function focus-input() { input.focus(); }
     height: Theme.control-height-md;
     border-radius: Theme.radius-md;
     border-width: input.has-focus ? Theme.focus-width : Theme.border-width;

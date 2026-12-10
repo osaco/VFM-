@@ -187,8 +187,13 @@ def click_at(x: int, y: int) -> None:
         time.sleep(0.06)
 
 
-def grab(hwnd: int, path: str) -> tuple[int, int] | None:
-    """PrintWindow the whole window (frame included) into `path`; returns (w, h)."""
+def grab_image(hwnd: int):
+    """PrintWindow the whole window (frame included) into an RGBA image.
+
+    `grab` is the same capture written to disk. Polling a window for "did this input
+    change anything" needs the pixels without the PNG round-trip, so that path stays
+    in memory.
+    """
     from PIL import Image
 
     g = pw.gdi32
@@ -218,6 +223,15 @@ def grab(hwnd: int, path: str) -> tuple[int, int] | None:
     user32.ReleaseDC(None, screen)
     if not got:
         return None
+    return pixels
+
+
+def grab(hwnd: int, path: str) -> tuple[int, int] | None:
+    """PrintWindow the whole window (frame included) into `path`; returns (w, h)."""
+    pixels = grab_image(hwnd)
+    if pixels is None:
+        return None
+    width, height = pixels.size
     pixels.convert("RGB").save(path)
     return width, height
 
