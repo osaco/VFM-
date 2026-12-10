@@ -207,6 +207,16 @@ pub fn combo_from(text: &str, ctrl: bool, shift: bool, alt: bool) -> Option<Stri
         if named_key_text(text) {
             return Some(normalize_combo(&with_modifiers(text, ctrl, shift, alt)));
         }
+        // A layout may type one physical press as two characters (Arabic B is lam-alef).
+        // If the active layout says so, the combo names the key, never the text.
+        if let Some(key) = ligature_key(text, shift) {
+            return Some(normalize_combo(&with_modifiers(
+                &key.to_string(),
+                ctrl,
+                shift,
+                alt,
+            )));
+        }
         return None;
     }
     let code = first as u32;
@@ -334,20 +344,25 @@ fn physical_key(first: char) -> char {
     if produced.vk == 0 || (produced.mods & !1) != 0 {
         return first;
     }
-    match produced.vk {
-        0x41..=0x5A | 0x30..=0x39 => produced.vk as u8 as char,
-        0xBA => ';',
-        0xBB => '=',
-        0xBC => ',',
-        0xBD => '-',
-        0xBE => '.',
-        0xBF => '/',
-        0xC0 => '`',
-        0xDB => '[',
-        0xDC => '\\',
-        0xDD => ']',
-        0xDE => '\'',
-        _ => first,
+    us_symbol(produced.vk).unwrap_or(first)
+}
+
+/// The character a virtual key types on the US layout, which is how bindings are stored.
+fn us_symbol(vk: u32) -> Option<char> {
+    match vk {
+        0x41..=0x5A | 0x30..=0x39 => Some(vk as u8 as char),
+        0xBA => Some(';'),
+        0xBB => Some('='),
+        0xBC => Some(','),
+        0xBD => Some('-'),
+        0xBE => Some('.'),
+        0xBF => Some('/'),
+        0xC0 => Some('`'),
+        0xDB => Some('['),
+        0xDC => Some('\\'),
+        0xDD => Some(']'),
+        0xDE => Some('\''),
+        _ => None,
     }
 }
 
@@ -380,6 +395,114 @@ fn remap_via_layout(first: char) -> Option<ScannedKey> {
 #[cfg(not(windows))]
 fn remap_via_layout(_first: char) -> Option<ScannedKey> {
     None
+}
+
+#[cfg(windows)]
+thread_local! {
+    /// Text that one physical press types as two characters -> that virtual key, per shift
+    /// state, for the layout the thread had when the table was built (rebuilt on a switch).
+    static LIGATURES: std::cell::RefCell<Option<LigatureTable>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The two-character outputs of a layout, which `VkKeyScanW` cannot reverse.
+#[cfg(windows)]
+struct LigatureTable {
+    hkl: usize,
+    plain: std::collections::HashMap<String, u32>,
+    shifted: std::collections::HashMap<String, u32>,
+}
+
+#[cfg(windows)]
+impl LigatureTable {
+    fn new(hkl: usize) -> Self {
+        Self {
+            hkl,
+            plain: std::collections::HashMap::new(),
+            shifted: std::collections::HashMap::new(),
+        }
+    }
+
+    fn get(&self, text: &str, shift: bool) -> Option<u32> {
+        let table = if shift { &self.shifted } else { &self.plain };
+        // A shifted press may type what the unshifted row types, so fall back to it.
+        table.get(text).or_else(|| self.plain.get(text)).copied()
+    }
+}
+
+/// The physical key behind text that a layout types as several characters.
+///
+/// Windows' Arabic (Saudi) layout types `VK_B` as the lam-alef ligature (U+0644 U+0627):
+/// one press, two characters. `combo_from` treats multi-character text as IME output and
+/// discards it (D-17b), which left the `B` binding dead under that layout — measured, with
+/// the pre-fix binary: pressing B did nothing. The difference is that the layout itself
+/// says one physical key produced this exact string, so the combo names that key and never
+/// the ligature text. `VkKeyScanW` cannot answer this: it resolves characters, not strings.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn ligature_key(text: &str, shift: bool) -> Option<char> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
+    // SAFETY: pure query for the keyboard layout of this thread.
+    let hkl = unsafe { GetKeyboardLayout(0) };
+    LIGATURES.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.as_ref().map(|table| table.hkl) != Some(hkl.0 as usize) {
+            *slot = Some(scan_ligatures(hkl));
+        }
+        slot.as_ref()?.get(text, shift).and_then(us_symbol)
+    })
+}
+
+#[cfg(not(windows))]
+fn ligature_key(_text: &str, _shift: bool) -> Option<char> {
+    None
+}
+
+/// Record every two-character output of `hkl`, with and without Shift.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn scan_ligatures(hkl: windows::Win32::UI::Input::KeyboardAndMouse::HKL) -> LigatureTable {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        MapVirtualKeyExW, ToUnicodeEx, MAPVK_VK_TO_VSC,
+    };
+    let mut table = LigatureTable::new(hkl.0 as usize);
+    for shift in [false, true] {
+        // Only the shift bit is set: this is the key state a shifted press reports.
+        let mut state = [0u8; 256];
+        if shift {
+            state[0x10] = 0x80;
+        }
+        for vk in 0x08u16..=0xFE {
+            // Modifier keys type nothing; the Windows keys are reserved.
+            if (0x10..=0x18).contains(&vk) || (0x5B..=0x5D).contains(&vk) {
+                continue;
+            }
+            // SAFETY: pure layout query; the key-state array is 256 bytes, the buffer is a
+            // live array, and the HKL came from GetKeyboardLayout.
+            let produced = unsafe {
+                let scan = MapVirtualKeyExW(vk as u32, MAPVK_VK_TO_VSC, Some(hkl));
+                let mut buf = [0u16; 8];
+                let len = ToUnicodeEx(vk as u32, scan, &state, &mut buf, 0, Some(hkl));
+                if len == -1 {
+                    // Dead key: ToUnicodeEx leaves the layout composing. Flush it with a
+                    // space so the next key is not composed with this accent.
+                    let mut flush = [0u16; 8];
+                    ToUnicodeEx(0x20, 0, &state, &mut flush, 0, Some(hkl));
+                }
+                (len == 2).then(|| String::from_utf16_lossy(&buf[..2]))
+            };
+            if let Some(text) = produced {
+                // Virtual keys are scanned in ascending order, so the lowest key wins.
+                let table = if shift {
+                    &mut table.shifted
+                } else {
+                    &mut table.plain
+                };
+                table.entry(text).or_insert(vk as u32);
+            }
+        }
+    }
+    table
 }
 
 fn with_modifiers(key: &str, ctrl: bool, shift: bool, alt: bool) -> String {
@@ -564,12 +687,23 @@ mod tests {
 
     #[test]
     fn ligature_output_is_never_a_shortcut_key() {
-        // D-17b ligature guard: one physical press producing two characters
-        // (Arabic lam-alef and friends) must never capture that string as the
-        // binding — with or without modifiers.
-        assert_eq!(combo_from("لا", false, false, false), None);
-        assert_eq!(combo_from("لا", true, false, false), None);
-        assert_eq!(combo_from("لا", false, true, false), None);
+        // D-17b ligature guard: one physical press producing two characters (Arabic
+        // lam-alef and friends) must never capture that string as the binding — with or
+        // without modifiers. Two outcomes are legal: discarded when no key of the active
+        // layout types it, or resolved to the single physical key that did.
+        const LIGATURE: &str = "لا";
+        for (ctrl, shift, alt) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+        ] {
+            if let Some(combo) = combo_from(LIGATURE, ctrl, shift, alt) {
+                assert!(
+                    combo.ends_with('B'),
+                    "lam-alef resolved to {combo:?}; the Arabic layout types it with B"
+                );
+            }
+        }
         // The canonical named keys still travel the multi-char path.
         assert_eq!(combo_from("F11", false, false, false).unwrap(), "F11");
         assert_eq!(
@@ -699,5 +833,137 @@ mod tests {
         assert_eq!(load(&dir), HotkeyConfig::default());
         assert!(import(&dir).is_err());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// F4: every character binding must survive a non-Latin keyboard layout.
+    ///
+    /// The test does not hand-pick characters. For each default binding whose key is a single
+    /// character, it asks the US layout for that character's virtual key, asks the Arabic
+    /// layout what that same physical key really types (`ToUnicodeEx`, the call winit uses to
+    /// fill `event.text`), and requires `combo_from` to map the result back to the binding.
+    ///
+    /// Measured on this host: `VkKeyScanW` reverses the Arabic letters correctly while the
+    /// layout is activated, so only the one key that types a ligature (`B` -> lam-alef) used
+    /// to be lost. The test pins both facts: 37 character bindings, zero dead.
+    #[cfg(windows)]
+    #[test]
+    #[allow(unsafe_code)]
+    fn every_character_binding_survives_the_arabic_layout() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            ActivateKeyboardLayout, LoadKeyboardLayoutW, MapVirtualKeyExW, ToUnicodeEx,
+            VkKeyScanExW, ACTIVATE_KEYBOARD_LAYOUT_FLAGS, KLF_ACTIVATE, MAPVK_VK_TO_VSC,
+        };
+
+        // SAFETY: registering/activating a keyboard layout is a pure process-local call.
+        let Ok(arabic) =
+            (unsafe { LoadKeyboardLayoutW(windows::core::w!("00000401"), KLF_ACTIVATE) })
+        else {
+            eprintln!("skipped: the Arabic (Saudi) layout is not installed");
+            return;
+        };
+        // SAFETY: same, for the reference layout used to find each key's virtual key.
+        let Ok(us) = (unsafe { LoadKeyboardLayoutW(windows::core::w!("00000409"), KLF_ACTIVATE) })
+        else {
+            eprintln!("skipped: the US layout is not installed");
+            return;
+        };
+        // SAFETY: switches the input layout of this test thread only; restored below.
+        let previous =
+            match unsafe { ActivateKeyboardLayout(arabic, ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0)) } {
+                Ok(previous) => previous,
+                Err(error) => {
+                    eprintln!("skipped: could not activate the Arabic layout: {error}");
+                    return;
+                }
+            };
+
+        let mut checked = 0usize;
+        let mut failures: Vec<String> = Vec::new();
+        for binding in vfm_core::hotkeys::default_bindings() {
+            let mut parts: Vec<&str> = binding.key.split('+').collect();
+            let base = parts.pop().unwrap_or_default();
+            let (ctrl, shift, alt) = (
+                parts.contains(&"Ctrl"),
+                parts.contains(&"Shift"),
+                parts.contains(&"Alt"),
+            );
+            let text = if base == "Space" {
+                " ".to_string()
+            } else {
+                let mut chars = base.chars();
+                let Some(ch) = chars.next() else { continue };
+                if chars.next().is_some() {
+                    // A named key (ArrowUp, F11, Enter, ...): not a character binding.
+                    continue;
+                }
+                // SAFETY: pure layout queries with a live buffer and valid HKLs.
+                let scanned = unsafe { VkKeyScanExW(ch as u16, us) };
+                assert_ne!(scanned, -1, "the US layout has no key for {ch:?}");
+                let vk = (scanned & 0xff) as u16;
+                // SAFETY: pure layout queries; the key-state array is 256 zero bytes, the
+                // output buffer is live, and both HKLs came from LoadKeyboardLayoutW.
+                let produced = unsafe {
+                    let scan = MapVirtualKeyExW(vk as u32, MAPVK_VK_TO_VSC, Some(arabic));
+                    let state = [0u8; 256];
+                    let mut buf = [0u16; 4];
+                    let len = ToUnicodeEx(vk as u32, scan, &state, &mut buf, 0, Some(arabic));
+                    // One press may type a ligature: Arabic B is lam-alef, two characters.
+                    assert!(
+                        (1..=2).contains(&len),
+                        "the Arabic layout typed {len} chars for VK {vk:#04x}"
+                    );
+                    String::from_utf16(&buf[..len as usize]).expect("valid UTF-16")
+                };
+                produced
+            };
+
+            let expected = normalize_combo(&binding.key);
+            let got = combo_from(&text, ctrl, shift, alt);
+            if got.as_deref() != Some(expected.as_str()) {
+                failures.push(format!(
+                    "{:?} is typed as {text:?} and resolved to {got:?}, expected {expected:?}",
+                    binding.key
+                ));
+            }
+            checked += 1;
+        }
+
+        // SAFETY: pure layout query with a live buffer and a valid HKL.
+        let ligature = unsafe {
+            let scan = MapVirtualKeyExW(0x42, MAPVK_VK_TO_VSC, Some(arabic));
+            let state = [0u8; 256];
+            let mut buf = [0u16; 8];
+            let len = ToUnicodeEx(0x42, scan, &state, &mut buf, 0, Some(arabic));
+            (len == 2).then(|| String::from_utf16_lossy(&buf[..2]))
+        };
+        // Only assert what this host's layout actually does: when B is a ligature, the binding
+        // must still be B and never the two characters.
+        if let Some(text) = ligature {
+            assert_eq!(
+                combo_from(&text, false, false, false).as_deref(),
+                Some("B"),
+                "the Arabic layout types B as {text:?}"
+            );
+        }
+
+        // SAFETY: restores the layout this test thread had before it started.
+        if let Err(error) =
+            unsafe { ActivateKeyboardLayout(previous, ACTIVATE_KEYBOARD_LAYOUT_FLAGS(0)) }
+        {
+            eprintln!("could not restore the previous keyboard layout: {error}");
+        }
+
+        // 37 of the 44 default bindings are single characters (20 unmodified, 17 with
+        // modifiers); the other 7 are named keys. The floor fails if bindings disappear.
+        assert!(
+            checked >= 37,
+            "only {checked} character bindings were exercised"
+        );
+        assert!(
+            failures.is_empty(),
+            "{} character binding(s) dead under an Arabic layout:\n{}",
+            failures.len(),
+            failures.join("\n")
+        );
     }
 }

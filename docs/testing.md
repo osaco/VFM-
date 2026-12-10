@@ -463,6 +463,31 @@ Exit `0` = the process exited on its own; `1` = it survived `WM_CLOSE` (F9 regre
 `GetExitCodeProcess` because `Start-Process -PassThru` leaves `.ExitCode` null on Windows
 PowerShell 5.1. `tools/close_stress.py` remains the per-state campaign.
 
+### Keyboard layout (F4)
+
+```powershell
+# switch the player thread to Arabic (Saudi) and require F to toggle fullscreen
+python tools/probe_layout_hotkey.py
+# the ligature case: a profile whose hotkeys.toml binds a shortcut to B
+#   version = 5
+#   [[bindings]]
+#   action = "fullscreen"
+#   key = "B"
+python tools/probe_layout_hotkey.py --key b --data-dir D:\tmp\vfm-arabic
+```
+
+The probe posts `WM_INPUTLANGCHANGEREQUEST`, **verifies** `GetKeyboardLayout` changed, and
+burns one `F24` press before measuring: the first key event after a layout switch is still
+translated with the old map (measured). For `--key f` it asserts the geometry both ways:
+exit `0` = the binding fired twice, `1` = it did not, `2` = the window, the media file, or the
+layout switch never happened. Any other key only prints `RESULT:` plus the post-press geometry
+(and a `--out` capture), because only `F` has a built-in assertion; bind the key to something
+visible in the profile when you need a verdict.
+
+Layout resolution itself is pinned by `hotkeys_ui::tests::every_character_binding_survives_the_arabic_layout`
+(37 character bindings, skipped when the Arabic layout is absent). Background and the corrected F4
+premise: [`audit/PHASE1-F4-2026-12-10.md`](audit/PHASE1-F4-2026-12-10.md).
+
 
 Prove the dump path itself works (`DumpType` 2, full memory):
 
