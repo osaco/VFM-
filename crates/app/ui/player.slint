@@ -78,6 +78,12 @@ export component PlayerWindow inherits Window {
     in-out property <image> video-frame;
     // Source width / height, 0 when the media has not been probed yet.
     in-out property <float> video-aspect: 0.0;
+    // Size of the stage in logical pixels, read by the presenter so it can resample the
+    // decoded frame to exactly the pixels the screen shows. The software renderer samples a
+    // single tap at an 8-bit fixed step, so any scale it does itself softens the picture; a
+    // 1:1 blit is exact.
+    out property <length> video-stage-width: video-box.width;
+    out property <length> video-stage-height: video-box.height;
     in-out property <string> filename;
     in-out property <string> resolution;
     in-out property <string> telemetry;

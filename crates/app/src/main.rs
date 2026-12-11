@@ -3222,6 +3222,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let pip_open = Arc::clone(&pip_open);
                     let result = slint::invoke_from_event_loop(move || {
                         let started = Instant::now();
+                        let ui_handle = ui_weak.upgrade();
+                        // The stage in real screen pixels. Resampling to exactly this size is
+                        // what keeps the picture sharp: the renderer then blits 1:1 instead of
+                        // picking one source pixel per destination pixel at a quantised step.
+                        let stage = ui_handle.as_ref().map_or((0, 0), |u| {
+                            let factor = u.window().scale_factor().max(0.1);
+                            (
+                                (u.get_video_stage_width() * factor).round().max(0.0) as u32,
+                                (u.get_video_stage_height() * factor).round().max(0.0) as u32,
+                            )
+                        });
+                        let cover = ui_handle.as_ref().is_some_and(|u| u.get_is_fullscreen());
                         // One copy per frame: build the image straight from the decoder's
                         // buffer instead of detaching a reused buffer (`make_mut_slice` had
                         // to memcpy 8 MB again whenever Slint still held the old image).
@@ -3257,22 +3269,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                                 None => (&src[..], sw, sh),
                             };
-                            if transform.is_identity() {
-                                out_size = (w, h);
-                                frame = Some(Image::from_rgba8(
-                                    SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(src, w, h),
-                                ));
+                            let rotated;
+                            let (src, w, h): (&[u8], u32, u32) = if transform.is_identity() {
+                                (src, w, h)
                             } else {
                                 let (ow, oh) = transform.output_size(w, h);
-                                out_size = (ow, oh);
-                                let mut pixels = vec![0u8; (ow * oh * 4) as usize];
+                                let mut pixels = vec![0u8; (ow as usize) * (oh as usize) * 4];
                                 transform.apply_into(src, w, h, &mut pixels);
-                                frame = Some(Image::from_rgba8(
-                                    SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                                        &pixels, ow, oh,
-                                    ),
-                                ));
-                            }
+                                rotated = pixels;
+                                (&rotated[..], ow, oh)
+                            };
+                            out_size = (w, h);
+                            frame = Some(stage_image(stage, cover, src, w, h));
                         });
                         let copy_ms = started.elapsed().as_secs_f32() * 1000.0;
                         if uploaded {
@@ -3292,7 +3300,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 0.0
                             };
                             if let Some(frame) = frame {
-                                if let Some(u) = ui_weak.upgrade() {
+                                if let Some(u) = ui_handle {
                                     if (u.get_video_aspect() - aspect).abs() > 0.001 {
                                         u.set_video_aspect(aspect);
                                     }
@@ -6475,6 +6483,80 @@ static SUBTITLE_TRACK: Mutex<i32> = Mutex::new(0);
 /// Written when a file is opened, read by the presenter to lay the frame out at the video's
 /// own shape. There is one player per process, so a plain static is enough.
 static VIDEO_ASPECT: AtomicU32 = AtomicU32::new(0);
+
+/// Reusable resampler for one frame geometry, owned by the UI thread.
+struct StageResample {
+    key: (u32, u32, u32, u32),
+    scaler: vfm_core::scale::Scaler,
+    out: Vec<u8>,
+}
+
+thread_local! {
+    // The presenter always builds its image on the Slint event-loop thread, so a
+    // thread-local keeps the weight tables and the output buffer across frames.
+    static STAGE_RESAMPLE: RefCell<Option<StageResample>> = const { RefCell::new(None) };
+}
+
+/// Size a `cover` fit needs so that the picture is drawn 1:1 inside the box: the source
+/// aspect grown until it covers the box, and the renderer only crops.
+fn cover_size(src_w: u32, src_h: u32, box_w: u32, box_h: u32) -> (u32, u32) {
+    if src_w == 0 || src_h == 0 || box_w == 0 || box_h == 0 {
+        return (0, 0);
+    }
+    let scale = (box_w as f64 / src_w as f64).max(box_h as f64 / src_h as f64);
+    (
+        ((src_w as f64 * scale).round() as u32).max(1),
+        ((src_h as f64 * scale).round() as u32).max(1),
+    )
+}
+
+fn plain_image(src: &[u8], w: u32, h: u32) -> Image {
+    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(src, w, h))
+}
+
+/// Resample one RGBA frame to the stage's pixel size, then hand it to Slint.
+///
+/// Nothing here changes the decoded resolution: the frame keeps every source pixel
+/// until this step, and this step filters those pixels with a Catmull-Rom kernel
+/// instead of letting the renderer pick one tap per output pixel.
+fn stage_image(stage: (u32, u32), cover: bool, src: &[u8], w: u32, h: u32) -> Image {
+    if w == 0 || h == 0 || src.len() < w as usize * h as usize * 4 {
+        return Image::default();
+    }
+    let (box_w, box_h) = stage;
+    let (dst_w, dst_h) = if cover {
+        cover_size(w, h, box_w, box_h)
+    } else {
+        (box_w, box_h)
+    };
+    if dst_w < 2 || dst_h < 2 || (dst_w == w && dst_h == h) {
+        return plain_image(src, w, h);
+    }
+    STAGE_RESAMPLE.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let key = (w, h, dst_w, dst_h);
+        if slot.as_ref().map(|s| s.key) != Some(key) {
+            let Some(scaler) = vfm_core::scale::Scaler::new(
+                w,
+                h,
+                dst_w,
+                dst_h,
+                vfm_core::scale::Filter::Bicubic,
+                true,
+            ) else {
+                return plain_image(src, w, h);
+            };
+            *slot = Some(StageResample {
+                key,
+                scaler,
+                out: vec![0u8; dst_w as usize * dst_h as usize * 4],
+            });
+        }
+        let state = slot.as_mut().expect("the resampler was just built");
+        state.scaler.scale(src, &mut state.out);
+        plain_image(&state.out, dst_w, dst_h)
+    })
+}
 
 /// Aspect ratio of a source size, packed into an `AtomicU32` (0.0 when unknown).
 fn aspect_bits(width: u32, height: u32) -> u32 {
