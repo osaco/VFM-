@@ -722,6 +722,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !args.media.is_empty() {
             q.play(0).expect("media list is non-empty");
         }
+        // Repeat and shuffle are settings; until now they were persisted and displayed but
+        // never reached the queue, so the hotkeys and the Settings row did nothing.
+        let stored = settings.get();
+        q.set_repeat(stored.repeat);
+        q.set_shuffle(stored.shuffle);
     }
     let current_path = Arc::new(Mutex::new(seed.clone()));
     let (media_key_tx, media_key_rx) = mpsc::channel();
@@ -955,6 +960,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         library_ui::push_rows(sink, &mut c);
     }
 
+    // Helper: push the rows the controller already holds. Search and sort re-filter the
+    // in-memory snapshot, so they must not go through `refresh_lib` (which re-reads SQLite).
+    fn push_lib(
+        sink: &dyn library_ui::LibrarySink,
+        controller: &Arc<Mutex<library_ui::LibraryController>>,
+    ) {
+        let mut c = controller.lock().unwrap();
+        library_ui::push_rows(sink, &mut c);
+    }
+
     /// Move the library to `section`, recording it as a history step and syncing the sidebar
     /// highlight, the breadcrumb and the network panel to it.
     fn goto_section(
@@ -1034,28 +1049,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
         let ui_w = ui.as_weak();
         let controller = Arc::clone(&lib_controller);
-        let db_search = Rc::clone(&db);
         ui.on_library_search_changed(move |text| {
-            if let Some(w) = ui_w.upgrade() {
-                controller.lock().unwrap().query = text.into();
-                refresh_lib(&w, &db_search, &controller);
-            }
+            let Some(w) = ui_w.upgrade() else { return };
+            controller.lock().unwrap().set_query(text.as_str());
+            push_lib(&w, &controller);
         });
         let ui_w = ui.as_weak();
         let controller = Arc::clone(&lib_controller);
-        let db_sort = Rc::clone(&db);
         let settings = settings.clone();
         ui.on_library_sort_changed(move |index| {
             let Some(sort) = library_ui::sort_mode_at(index) else {
                 log::warn!("ignoring invalid library sort index {index}");
                 return;
             };
-            controller.lock().unwrap().sort = sort;
+            controller.lock().unwrap().set_sort(sort);
             if let Err(error) = settings.update(|current| current.library_sort = sort) {
                 log::error!("could not persist library sort: {error}");
             }
             if let Some(w) = ui_w.upgrade() {
-                refresh_lib(&w, &db_sort, &controller);
+                push_lib(&w, &controller);
             }
         });
         let controller = Arc::clone(&lib_controller);
@@ -1201,18 +1213,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let lib_w = lib.as_weak();
         let controller = Arc::clone(&lib_controller);
-        let db = Rc::clone(&db);
         lib.on_search_changed(move |text| {
             let Some(w) = lib_w.upgrade() else { return };
-            controller.lock().unwrap().query = text.into();
-            refresh_lib(&w, &db, &controller);
+            controller.lock().unwrap().set_query(text.as_str());
+            push_lib(&w, &controller);
         });
     }
     // Sort / view.
     {
         let lib_w = lib.as_weak();
         let controller = Arc::clone(&lib_controller);
-        let db = Rc::clone(&db);
         let settings = settings.clone();
         lib.on_sort_changed(move |index| {
             let Some(w) = lib_w.upgrade() else { return };
@@ -1220,11 +1230,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 log::warn!("ignoring invalid library sort index {index}");
                 return;
             };
-            controller.lock().unwrap().sort = sort;
+            controller.lock().unwrap().set_sort(sort);
             if let Err(error) = settings.update(|current| current.library_sort = sort) {
                 log::error!("could not persist library sort: {error}");
             }
-            refresh_lib(&w, &db, &controller);
+            push_lib(&w, &controller);
         });
         let controller = Arc::clone(&lib_controller);
         lib.on_view_changed(move |mode| {
@@ -3386,6 +3396,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // open path (drop, queue, file dialog, startup) refreshes the timeline the same way.
         let current = Arc::clone(&current_path);
         let instance_arc = Arc::clone(&instance);
+        let queue_tick = Arc::clone(&queue);
+        let settings_tick = settings.clone();
         let preset_db = db_path.clone();
         let wave_dir = data_dir.join("waveforms");
         let resume_min_remaining = settings.get().resume_min_remaining_ms;
@@ -3404,6 +3416,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let mut last_decoded = 0u64;
                 let mut last_dropped = 0u64;
                 let mut tick = 0u32;
+                // Falling edge of playback, so end-of-item fires once per item.
+                let mut was_playing = false;
                 let mut timeline_for: Option<PathBuf> = None;
                 let mut timeline_len = 0i64;
                 // (target position, when the request was made) for a pending resume pause.
@@ -3635,6 +3649,91 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let duration_ms = length_ms.clamp(0, i32::MAX as i64) as i32;
                     let position = p.position();
                     let playing = p.is_playing();
+                    // End of the current item: run the queue on instead of stopping after one
+                    // file. Repeat One replays in place (no reload, no black frame); Off/All
+                    // hand over to Next, which wraps only under All. The falling edge keeps it
+                    // to one action per item, and "Play next automatically" can veto the
+                    // hand-over (an explicit Repeat One still wins).
+                    if was_playing && !playing && length_ms > 0 && time_ms + 900 >= length_ms {
+                        let repeat = queue_tick.lock().unwrap().repeat();
+                        let auto_advance = settings_tick.get().auto_advance;
+                        if auto_advance || repeat == vfm_core::RepeatMode::One {
+                            match repeat.on_end() {
+                                vfm_core::EndAction::Replay => {
+                                    // libVLC ignores `play()` on an input that already
+                                    // reached its end (measured: the picture stayed frozen
+                                    // for 10 minutes), so the ended input is stopped first.
+                                    // `stop()` blocks until the input is torn down (~100 ms
+                                    // measured), so it runs on its own thread: the UI thread
+                                    // must never wait on libVLC. A one-shot check 1.2 s later
+                                    // re-opens the file when even that does not resume.
+                                    let worker = Arc::clone(&p);
+                                    let restarting = current
+                                        .lock()
+                                        .map(|path| path.display().to_string())
+                                        .unwrap_or_else(|_| "<locked>".into());
+                                    if let Err(e) = std::thread::Builder::new()
+                                        .name("vfm-repeat".into())
+                                        .spawn(move || {
+                                            worker.stop();
+                                            match worker.play() {
+                                                Ok(()) => log::info!(
+                                                    "repeat: item ended, restarting {restarting}"
+                                                ),
+                                                Err(e) => {
+                                                    log::error!("repeat replay failed: {e}")
+                                                }
+                                            }
+                                        })
+                                    {
+                                        log::error!("could not start the repeat thread: {e}");
+                                    }
+                                    let verify_player = Arc::clone(&p);
+                                    let verify_instance = Arc::clone(&instance_arc);
+                                    let verify_ui = ui_weak.clone();
+                                    let verify_current = Arc::clone(&current);
+                                    slint::Timer::single_shot(
+                                        Duration::from_millis(1200),
+                                        move || {
+                                            if verify_player.is_playing() {
+                                                return;
+                                            }
+                                            let path = verify_current.lock().unwrap().clone();
+                                            log::warn!(
+                                                "repeat: the ended input did not restart; \
+                                                 re-opening {}",
+                                                path.display()
+                                            );
+                                            match swap_media(
+                                                &verify_instance,
+                                                &verify_player,
+                                                &path,
+                                            ) {
+                                                Ok(()) => {
+                                                    if let Some(u) = verify_ui.upgrade() {
+                                                        u.set_playing(true);
+                                                        u.set_seek_position(0.0);
+                                                    }
+                                                }
+                                                Err(error) => {
+                                                    log::error!("repeat re-open failed: {error}")
+                                                }
+                                            }
+                                        },
+                                    );
+                                }
+                                vfm_core::EndAction::Advance => {
+                                    let next_ui = ui_weak.clone();
+                                    on_ui_thread(move || {
+                                        if let Some(u) = next_ui.upgrade() {
+                                            u.invoke_next();
+                                        }
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    was_playing = playing;
                     // Subtitle overlay data (plain values, safe to move to the UI thread).
                     let sub_cue = {
                         let sc = subs.lock().unwrap();
@@ -4373,6 +4472,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let ui_w = ui.as_weak();
         let open_slot = Rc::clone(&open_win_slot);
         let nav = Rc::clone(&lib_nav);
+        let queue = Arc::clone(&queue);
         // One router, two windows. The library is a separate Slint window, and until now only
         // the player registered `hotkey`, so every binding was dead while the user browsed.
         let router: HotkeyRouter = Rc::new(move |text, ctrl, shift, alt, key_repeat| {
@@ -4461,6 +4561,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         vfm_core::RepeatMode::One => vfm_core::RepeatMode::Off,
                     };
                     let _ = store.update(|st| st.repeat = next);
+                    queue.lock().unwrap().set_repeat(next);
                     hint = match next {
                         vfm_core::RepeatMode::Off => "opt.off",
                         vfm_core::RepeatMode::All => "opt.all",
@@ -4470,6 +4571,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 vfm_core::Action::Shuffle => {
                     let next = !s.shuffle;
                     let _ = store.update(|st| st.shuffle = next);
+                    queue.lock().unwrap().set_shuffle(next);
                     hint = if next { "settings.on" } else { "settings.off" };
                 }
                 vfm_core::Action::HideUi => u.invoke_hide_ui(),

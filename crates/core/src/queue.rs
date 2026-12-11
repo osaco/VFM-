@@ -34,6 +34,30 @@ pub enum RepeatMode {
     One,
 }
 
+/// What the player should do when the current item reaches its end.
+///
+/// The engine only reports that the end happened; the policy belongs here so it is unit
+/// tested rather than inferred from a timer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndAction {
+    /// Replay the current item from its start.
+    Replay,
+    /// Hand over to the next queue item. `Off` lands here too: it stops after the *last*
+    /// item, not after every one, and [`Queue::advance`] returns `None` then.
+    Advance,
+}
+
+impl RepeatMode {
+    /// The end-of-item rule. Only `One` loops the same item; `Off` and `All` both advance,
+    /// differing only in whether [`Queue::advance`] wraps at the end.
+    pub fn on_end(self) -> EndAction {
+        match self {
+            Self::One => EndAction::Replay,
+            Self::Off | Self::All => EndAction::Advance,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("queue index {index} is out of range (length {len})")]
 pub struct InvalidIndex {
@@ -269,6 +293,21 @@ mod tests {
         assert_eq!(q.advance(), Some(0));
         q.set_repeat(RepeatMode::One);
         assert_eq!(q.advance(), Some(0));
+    }
+
+    #[test]
+    fn end_of_item_replays_only_under_repeat_one() {
+        assert_eq!(RepeatMode::One.on_end(), EndAction::Replay);
+        assert_eq!(RepeatMode::Off.on_end(), EndAction::Advance);
+        assert_eq!(RepeatMode::All.on_end(), EndAction::Advance);
+    }
+
+    #[test]
+    fn repeat_off_plays_the_whole_queue_then_stops() {
+        let mut q = q(2);
+        assert_eq!(q.advance(), Some(0));
+        assert_eq!(q.advance(), Some(1));
+        assert_eq!(q.advance(), None, "Off must stop after the last item");
     }
 
     #[test]

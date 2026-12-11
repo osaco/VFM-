@@ -162,6 +162,12 @@ pub struct LibraryController {
     pub sort: SortMode,
     pub view: ViewMode,
     pub rows: Vec<LibraryEntry>,
+    /// The current section's entries before the search text and sort order are applied.
+    ///
+    /// Kept so a keystroke re-filters this in-memory snapshot instead of re-reading SQLite on
+    /// the UI thread (AGENTS: the panel filters a snapshot, it does not rescan). Only a
+    /// section change or a data change goes back to the database.
+    snapshot: Vec<LibraryEntry>,
     pub selected: Option<usize>,
     pub thumbs: ThumbnailCache,
     scan_cancel: Option<vfm_core::ScanCancellation>,
@@ -176,6 +182,7 @@ impl LibraryController {
             sort: SortMode::NameAsc,
             view: ViewMode::List,
             rows: Vec::new(),
+            snapshot: Vec::new(),
             selected: None,
             thumbs,
             scan_cancel: None,
@@ -184,7 +191,7 @@ impl LibraryController {
 
     /// Reload the visible rows from the store for the current section.
     pub fn reload(&mut self, db: &LibraryStore) -> Result<(), rusqlite::Error> {
-        let mut entries = match self.section {
+        let entries = match self.section {
             Section::Home => {
                 let mut e = db.recent_entries(24)?;
                 // Continue-watching first: items with a saved position but not watched.
@@ -241,16 +248,38 @@ impl LibraryController {
                 out
             }
         };
+        // Keep the section's rows unfiltered so a keystroke or a sort change can re-filter
+        // them without another query.
+        self.snapshot = entries;
+        self.refilter();
+        Ok(())
+    }
+
+    /// Re-apply the search text and sort order to the snapshot already in memory.
+    ///
+    /// Deliberately takes no `&LibraryStore`: the panel's search filters an in-memory
+    /// snapshot, and without the handle it cannot read the database on the UI thread.
+    fn refilter(&mut self) {
         let filter = LibraryFilter {
             query: self.query.clone(),
             kind: None,
             unwatched_only: false,
             sort: self.sort,
         };
-        entries = filter.apply(entries);
-        self.rows = entries;
+        self.rows = filter.apply(self.snapshot.clone());
         self.selected = None;
-        Ok(())
+    }
+
+    /// Set the search text and re-filter the snapshot. No database access.
+    pub fn set_query(&mut self, query: impl Into<String>) {
+        self.query = query.into();
+        self.refilter();
+    }
+
+    /// Set the sort order and re-sort the snapshot. No database access.
+    pub fn set_sort(&mut self, sort: SortMode) {
+        self.sort = sort;
+        self.refilter();
     }
 
     /// Start a cancellable incremental folder scan, upserting each discovered file.
@@ -1045,5 +1074,65 @@ mod tests {
         assert_eq!(item.title, "Episode 1");
         assert_eq!(item.duration_ms, 42_000);
         assert_eq!(item.path, e.path);
+    }
+
+    fn video_store(names: &[&str]) -> LibraryStore {
+        let db = LibraryStore::in_memory().unwrap();
+        for (i, name) in names.iter().enumerate() {
+            let mut entry = LibraryEntry::new(PathBuf::from("D:/media").join(name)).unwrap();
+            entry.duration_ms = 1_000 * (i as i64 + 1);
+            db.upsert_entry(&entry).unwrap();
+        }
+        db
+    }
+
+    #[test]
+    fn set_query_refilters_the_snapshot_and_does_not_read_the_store_again() {
+        let db = video_store(&["alpha.mp4", "beta.mkv", "gamma.mp4"]);
+        let mut controller =
+            LibraryController::new(ThumbnailCache::new(PathBuf::from("test-thumbnails")));
+        controller.section = Section::Videos;
+        controller.reload(&db).unwrap();
+        assert_eq!(controller.rows.len(), 3);
+
+        // A row added behind the controller's back would appear immediately if a keystroke
+        // re-queried SQLite. It must not: search filters the snapshot it already holds.
+        db.upsert_entry(&LibraryEntry::new(PathBuf::from("D:/media/delta.mp4")).unwrap())
+            .unwrap();
+
+        controller.set_query("eta");
+        assert_eq!(controller.rows.len(), 1);
+        assert_eq!(controller.rows[0].title, "beta");
+
+        controller.set_query("");
+        assert_eq!(controller.rows.len(), 3, "search must not pick up delta");
+
+        // Only an explicit reload sees the new row.
+        controller.reload(&db).unwrap();
+        assert_eq!(controller.rows.len(), 4);
+    }
+
+    #[test]
+    fn set_sort_reorders_the_snapshot_without_a_reload() {
+        let db = video_store(&["alpha.mp4", "beta.mkv", "gamma.mp4"]);
+        let mut controller =
+            LibraryController::new(ThumbnailCache::new(PathBuf::from("test-thumbnails")));
+        controller.section = Section::Videos;
+        controller.reload(&db).unwrap();
+
+        controller.set_sort(SortMode::DurationDesc);
+        let durations: Vec<i64> = controller.rows.iter().map(|e| e.duration_ms).collect();
+        assert_eq!(durations, vec![3_000, 2_000, 1_000]);
+
+        controller.set_sort(SortMode::DurationAsc);
+        let durations: Vec<i64> = controller.rows.iter().map(|e| e.duration_ms).collect();
+        assert_eq!(durations, vec![1_000, 2_000, 3_000]);
+
+        // The sort survives filtering: a narrower query keeps the current order.
+        controller.set_query("a");
+        assert_eq!(controller.rows.len(), 3);
+        controller.set_sort(SortMode::NameDesc);
+        let titles: Vec<String> = controller.rows.iter().map(|e| e.title.clone()).collect();
+        assert_eq!(titles, vec!["gamma", "beta", "alpha"]);
     }
 }

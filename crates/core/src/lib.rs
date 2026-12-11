@@ -69,7 +69,7 @@ pub use presets::{
     PresetScope, SubtitlePreset, VideoPreset,
 };
 pub use progress::{should_resume, WatchProgress};
-pub use queue::{MediaItem, Queue, RepeatMode};
+pub use queue::{EndAction, MediaItem, Queue, RepeatMode};
 pub use seek_thumbs::{bucket_position, encode_rgba_png, GrabCancellation, SeekThumbnailCache};
 pub use settings::{
     next_snapshot_path, snapshot_temp_path, Deinterlace, DoubleClickAction, Language, Settings,
