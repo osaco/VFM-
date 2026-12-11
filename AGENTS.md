@@ -14,8 +14,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/gate.ps1
 - Never invoke `cargo` directly on this host: the linker (`link.exe`) and `LIB` are set up inside
   `gate.ps1`, and a bare `cargo build` fails on missing CRT startup symbols. This has already cost
   three wasted rounds.
-- Do **not** set `CARGO_TARGET_DIR`. The target is `C:/vfm-build/vfm-unified-target`, declared in
-  `.cargo/config.toml`.
+- Do **not** set `CARGO_TARGET_DIR`. The target is `D:/vfm-build/vfm-unified-target`, declared in
+  `.cargo/config.toml` (moved off `C:` on 2026-12-12, when the system volume ran out of space).
 - The gate seeds `sqlite3.dll` before tests from the repo's own `vendor/sqlite/lib`; a test binary
   that dies with `0xC0000135` is the DLL, not a test failure.
 - libVLC runtime: `tools/provision-vlc.ps1` (pinned, hash-verified). `vendor/libvlc` is gitignored.

@@ -14,7 +14,7 @@ SQLITE3_INCLUDE_DIR = "D:/تجاربي/VFM unified/vendor/sqlite/include"
 # CI keeps its own layout via CARGO_TARGET_DIR in .github/workflows/build.yml, so this
 # host-specific path never has to exist on a runner.
 [build]
-target-dir = "C:/vfm-build/vfm-unified-target"
+target-dir = "D:/vfm-build/vfm-unified-target"
 
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "link-arg=D:/تجاربي/VFM unified/tools/crt-math-shim/target/release/crt_math_shim.lib",
