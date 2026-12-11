@@ -290,6 +290,16 @@ impl OpenSubtitlesClient {
             token: None,
             agent: ureq::Agent::config_builder()
                 .timeout_global(Some(std::time::Duration::from_secs(20)))
+                // ureq defaults to Rustls and to Mozilla's bundled roots; this workspace
+                // compiles neither (SChannel only). The default provider panicked every
+                // https:// call, and the bundled roots rejected this machine's chain
+                // ("unable to find any user-specified roots"), so both are pinned here.
+                .tls_config(
+                    ureq::tls::TlsConfig::builder()
+                        .provider(ureq::tls::TlsProvider::NativeTls)
+                        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                        .build(),
+                )
                 .build()
                 .into(),
         }
@@ -421,6 +431,20 @@ fn map_transport_error(error: ureq::Error) -> SubtitleApiError {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn the_client_asks_for_the_tls_provider_the_build_ships() {
+        // ureq's defaults are Rustls and Mozilla's bundled roots, neither of which this
+        // workspace compiles. Both failures only appeared at request time, so a
+        // build-only check never saw them; pin the provider and the root source.
+        let client = OpenSubtitlesClient::new("key", "VFM test");
+        let tls = client.agent.config().tls_config();
+        assert_eq!(tls.provider(), ureq::tls::TlsProvider::NativeTls);
+        assert!(matches!(
+            tls.root_certs(),
+            ureq::tls::RootCerts::PlatformVerifier
+        ));
+    }
 
     #[test]
     fn movie_hash_matches_the_reference_algorithm() {

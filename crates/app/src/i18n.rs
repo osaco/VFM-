@@ -324,6 +324,7 @@ pub const KEYS: &[&str] = &[
     "opensubtitles.download",
     "opensubtitles.empty",
     "opensubtitles.need-key",
+    "opensubtitles.failed",
     "continue.title",
     "continue.resume",
     "continue.restart",
@@ -992,6 +993,10 @@ const EN: &[(&str, &str)] = &[
         "opensubtitles.need-key",
         "Add an OpenSubtitles API key in Settings",
     ),
+    (
+        "opensubtitles.failed",
+        "Search failed. Check the connection and try again.",
+    ),
     ("continue.title", "Continue watching"),
     ("continue.resume", "Resume"),
     ("continue.restart", "Start over"),
@@ -1659,6 +1664,10 @@ const AR: &[(&str, &str)] = &[
     (
         "opensubtitles.need-key",
         "أضف مفتاح OpenSubtitles في الإعدادات",
+    ),
+    (
+        "opensubtitles.failed",
+        "فشل البحث. تحقّق من الاتصال وأعد المحاولة.",
     ),
     ("continue.title", "متابعة المشاهدة"),
     ("continue.resume", "متابعة"),

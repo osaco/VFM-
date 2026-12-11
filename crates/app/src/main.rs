@@ -5550,6 +5550,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         ui.window().hide().ok();
     }
+    // A launch whose only surface is Settings (--settings / --hotkeys) has to end with that
+    // window. Slint's default close hides it, and a hidden last window leaves an invisible
+    // process behind — the F8 probe could only measure it by killing the app after 15 s.
+    // Settings opened over the player (Ctrl+I), beside the library, or next to any other
+    // requested window must still close without taking the rest of the app down.
+    let settings_is_the_only_surface = (args.settings || args.hotkeys)
+        && !show_player
+        && !args.library
+        && args.open.is_none()
+        && !args.customize
+        && !args.onboarding
+        && settings.get().onboarding_done;
+    if settings_is_the_only_surface {
+        settings_win.window().on_close_requested(move || {
+            let _ = slint::quit_event_loop();
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
     if args.library && !bare_library_launch {
         lib.window().show().ok();
     }

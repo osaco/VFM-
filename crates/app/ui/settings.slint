@@ -506,6 +506,12 @@ export component SettingsWindow inherits Window {
                 width: 100%; height: 100%;
                 text <=> root.search-text;
                 placeholder: Strings.s_settings_search_placeholder;
+                // Without these two the field updated its own text and nothing else: the
+                // Rust `on_search_changed` handler had no emitter, so the results never
+                // filtered. Measured by tools/f6f8_probe.py before the fix: typing
+                // "opensubtitles" left the page untouched (0 px).
+                edited(text) => { root.search-changed(text); }
+                cleared => { root.search-changed(""); }
             }
         }
         Rectangle {
@@ -706,7 +712,9 @@ export component SettingsWindow inherits Window {
                 }
             }
 
-            if root.empty: Rectangle {
+            // "No settings match your search" is only true while a search is running; an
+            // empty category (Extensions holds one advanced row) shows the plain page.
+            if root.empty && root.searching: Rectangle {
                 vertical-stretch: 1;
                 Text {
                     width: 100%; height: 100%;

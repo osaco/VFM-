@@ -64,33 +64,44 @@ pub fn search(
     let language = i18n::ui_language();
     let empty = i18n::translate(language, "opensubtitles.empty").to_string();
     let results = i18n::translate(language, "opensubtitles.results").to_string();
+    let failed = i18n::translate(language, "opensubtitles.failed").to_string();
+    let ui_worker = ui.clone();
     let _ = std::thread::Builder::new()
         .name("vfm-opensubs".into())
         .spawn(move || {
-            let client = OpenSubtitlesClient::new(key, vfm_core::OPENSUBTITLES_USER_AGENT);
-            let outcome = if query.trim().is_empty() {
-                vfm_core::movie_hash(&media)
-                    .map_err(|error| SubtitleApiError::Network(error.to_string()))
-                    .and_then(|(hash, size)| client.search_by_hash(&hash, size, &[]))
-            } else {
-                client.search_by_name(query.trim(), &[])
-            };
-            let (hits, status) = match outcome {
-                Ok(found) if found.is_empty() => (Vec::new(), empty),
-                Ok(found) => {
-                    let status = format!("{results}: {}", found.len());
-                    (found, status)
-                }
-                Err(error) => (Vec::new(), error.to_string()),
-            };
-            *hits_store.lock().unwrap() = hits.clone();
-            let ui_push = ui.clone();
-            crate::on_ui_thread(move || {
-                if let Some(u) = ui_push.upgrade() {
-                    push_rows(&u, &hits);
-                }
-            });
-            set_status(&ui, status);
+            // The dialog sits on "…" with Search disabled until a status lands, so a
+            // panic in here used to hang it forever (a missing TLS provider did exactly
+            // that). Report the failure and re-enable instead of leaving it stuck.
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let client = OpenSubtitlesClient::new(key, vfm_core::OPENSUBTITLES_USER_AGENT);
+                let outcome = if query.trim().is_empty() {
+                    vfm_core::movie_hash(&media)
+                        .map_err(|error| SubtitleApiError::Network(error.to_string()))
+                        .and_then(|(hash, size)| client.search_by_hash(&hash, size, &[]))
+                } else {
+                    client.search_by_name(query.trim(), &[])
+                };
+                let (hits, status) = match outcome {
+                    Ok(found) if found.is_empty() => (Vec::new(), empty),
+                    Ok(found) => {
+                        let status = format!("{results}: {}", found.len());
+                        (found, status)
+                    }
+                    Err(error) => (Vec::new(), error.to_string()),
+                };
+                *hits_store.lock().unwrap() = hits.clone();
+                let ui_push = ui.clone();
+                crate::on_ui_thread(move || {
+                    if let Some(u) = ui_push.upgrade() {
+                        push_rows(&u, &hits);
+                    }
+                });
+                status
+            }));
+            match outcome {
+                Ok(status) => set_status(&ui_worker, status),
+                Err(_) => set_status(&ui_worker, failed),
+            }
         });
 }
 
