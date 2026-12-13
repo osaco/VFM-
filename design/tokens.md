@@ -101,6 +101,7 @@ derived from the 4px spacing grid above and the Figma control-bar proportions.
 | `player.icon-button` | `42px` | Control-strip icon hit target |
 | `player.play-width` | `54px` | Enlarged play button |
 | `player.play-height` | `28px` | Enlarged play button |
+| `settings.rail-width` | `208px` | Settings navigation rail (Figma rail card plus its 8px gutter) |
 | `volume.cone-width` | `90px` | Tapered volume slider |
 | `volume.cone-height` | `16px` | Tapered volume slider |
 | `menu.width` | `220px` | Context menus, dropdowns |

@@ -30,6 +30,7 @@ METRIC_ORDER = [
     "player-rail-expanded-width", "player-rail-row-height", "player-library-panel-width",
     "player-icon-button",
     "player-play-width", "player-play-height",
+    "settings-rail-width",
     "volume-cone-width", "volume-cone-height",
     "menu-width", "menu-row-height", "dialog-width",
     "tooltip-width", "tab-min-width", "scrollbar-width",

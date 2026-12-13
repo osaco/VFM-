@@ -121,7 +121,7 @@ component SettingRowView inherits Rectangle {
     callback help-toggled(string);
     callback options-toggled(string);
 
-    property <length> trail-width: 300px;
+    property <length> trail-width: 320px;
     property <length> help-height: Theme.text-2 * Theme.line-height * 2 + Theme.space-2;
     property <length> options-height: (root.data.options-count * 28px) + Theme.space-2;
 
@@ -138,7 +138,8 @@ component SettingRowView inherits Rectangle {
         self.local-text = root.data.value-text;
     }
 
-    height: Theme.control-height-lg + Theme.space-3
+    // 36px control + 12px breathing room: the reference's rows are 48px apart, not 56.
+    height: Theme.control-height-md + Theme.space-3
         + (root.help-open ? root.help-height : 0px)
         + (root.options-open ? root.options-height : 0px);
     background: hover.has-hover ? Theme.bg-surface : transparent;
@@ -148,9 +149,11 @@ component SettingRowView inherits Rectangle {
     // ---- label column ----
     Rectangle {
         x: Theme.rtl ? Theme.space-5 + root.trail-width : Theme.space-5;
-        y: Theme.space-3;
+        // Centre the label on the control, which is what the reference does; the old
+        // 12px top offset left it six pixels lower than the field.
+        y: (Theme.control-height-md + Theme.space-3 - self.height) / 2;
         width: parent.width - Theme.space-5 * 2 - root.trail-width;
-        height: Theme.control-height-lg;
+        height: Theme.control-height-md;
 
         HorizontalLayout {
             spacing: Theme.space-2;
@@ -215,7 +218,7 @@ component SettingRowView inherits Rectangle {
 
     if root.help-open: Text {
         x: Theme.rtl ? Theme.space-5 + root.trail-width : Theme.space-5;
-        y: Theme.space-3 + Theme.control-height-lg;
+        y: Theme.space-3 + Theme.control-height-md;
         width: parent.width - Theme.space-5 * 2 - root.trail-width;
         height: root.help-height;
         text: root.data.help;
@@ -230,7 +233,7 @@ component SettingRowView inherits Rectangle {
     // ---- control column, anchored to the trailing edge ----
     if root.data.kind == 0: Rectangle {
         x: Theme.rtl ? Theme.space-5 : parent.width - self.width - Theme.space-5;
-        y: (Theme.control-height-lg + Theme.space-3 - self.height) / 2;
+        y: (Theme.control-height-md + Theme.space-3 - self.height) / 2;
         width: 44px; height: Theme.control-height-sm;
         Switch {
             width: 100%; height: 100%;
@@ -241,12 +244,14 @@ component SettingRowView inherits Rectangle {
 
     if root.data.kind == 1: Rectangle {
         x: Theme.rtl ? Theme.space-5 : parent.width - self.width - Theme.space-5;
-        y: (Theme.control-height-lg + Theme.space-3 - self.height) / 2;
-        width: 190px; height: Theme.control-height-sm;
+        y: (Theme.control-height-md + Theme.space-3 - self.height) / 2;
+        width: root.trail-width; height: Theme.control-height-md;
         border-radius: Theme.radius-md;
         border-width: Theme.border-width;
         border-color: root.options-open ? Theme.accent : Theme.border-default;
-        background: choice-touch.has-hover ? Theme.bg-elevated : Theme.bg-control;
+        // Fields are raised surfaces in the reference (#191919 face); bg-control is the
+        // player strip's near-black and made every settings input read as a hole.
+        background: choice-touch.has-hover ? Theme.bg-surface : Theme.bg-elevated;
         HorizontalLayout {
             width: 100%; height: 100%;
             padding-left: Theme.space-3;
@@ -277,7 +282,7 @@ component SettingRowView inherits Rectangle {
 
     if root.data.kind == 6: Rectangle {
         x: Theme.rtl ? Theme.space-5 : parent.width - self.width - Theme.space-5;
-        y: (Theme.control-height-lg + Theme.space-3 - self.height) / 2;
+        y: (Theme.control-height-md + Theme.space-3 - self.height) / 2;
         width: (root.data.options-count * 26px) - 2px;
         height: 26px;
         HorizontalLayout {
@@ -300,7 +305,7 @@ component SettingRowView inherits Rectangle {
     // Expanded option list, drawn inline so the scroll area cannot clip it.
     if root.options-open: Rectangle {
         x: Theme.rtl ? Theme.space-4 : Theme.space-5;
-        y: Theme.space-3 + Theme.control-height-lg + (root.help-open ? root.help-height : 0px);
+        y: Theme.space-3 + Theme.control-height-md + (root.help-open ? root.help-height : 0px);
         width: parent.width - Theme.space-5 * 2;
         height: root.options-height;
         VerticalLayout {
@@ -339,8 +344,8 @@ component SettingRowView inherits Rectangle {
 
     if root.data.kind == 2: Rectangle {
         x: Theme.rtl ? Theme.space-5 : parent.width - self.width - Theme.space-5;
-        y: (Theme.control-height-lg + Theme.space-3 - self.height) / 2;
-        width: 300px; height: Theme.control-height-md;
+        y: (Theme.control-height-md + Theme.space-3 - self.height) / 2;
+        width: root.trail-width; height: Theme.control-height-md;
         HorizontalLayout {
             width: 100%; height: 100%;
             spacing: Theme.space-3;
@@ -368,8 +373,8 @@ component SettingRowView inherits Rectangle {
 
     if root.data.kind == 3 || root.data.kind == 4 || root.data.kind == 5: Rectangle {
         x: Theme.rtl ? Theme.space-5 : parent.width - self.width - Theme.space-5;
-        y: (Theme.control-height-lg + Theme.space-3 - self.height) / 2;
-        width: 300px; height: Theme.control-height-sm;
+        y: (Theme.control-height-md + Theme.space-3 - self.height) / 2;
+        width: root.trail-width; height: Theme.control-height-md;
         HorizontalLayout {
             width: 100%; height: 100%;
             spacing: Theme.space-2;
@@ -378,7 +383,7 @@ component SettingRowView inherits Rectangle {
                 border-radius: Theme.radius-md;
                 border-width: Theme.border-width;
                 border-color: input.has-focus ? Theme.focus-ring : Theme.border-default;
-                background: Theme.bg-control;
+                background: Theme.bg-elevated;
                 input := TextInput {
                     x: Theme.space-2;
                     width: parent.width - Theme.space-4;
@@ -535,7 +540,7 @@ export component SettingsWindow inherits Window {
     Rectangle {
         x: Theme.rtl ? parent.width - self.width : 0px;
         y: 64px;
-        width: 232px;
+        width: Theme.settings-rail-width;
         height: parent.height - 64px;
         background: Theme.bg-surface;
         Rectangle {
@@ -669,9 +674,9 @@ export component SettingsWindow inherits Window {
 
     // ---- content ----
     Rectangle {
-        x: Theme.rtl ? 0px : 232px;
+        x: Theme.rtl ? 0px : Theme.settings-rail-width;
         y: 64px;
-        width: parent.width - 232px;
+        width: parent.width - Theme.settings-rail-width;
         height: parent.height - 64px;
 
         VerticalLayout {

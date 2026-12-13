@@ -154,7 +154,6 @@ export component PlayerWindow inherits Window {
     in-out property <string> rail-label-playlists;
     in-out property <string> rail-label-recent;
     in-out property <string> rail-label-add;
-    in-out property <string> rail-label-settings;
     callback rail-section(int);
     callback library-open-row(int);
     callback library-add-to-queue(int);
@@ -802,9 +801,13 @@ export component PlayerWindow inherits Window {
         // ---------- WP-02c: the library rail (50px compact -> 230px hover) ----------
         rail := Rectangle {
             x: Theme.rtl ? root.width - self.width : 0;
-            y: 0;
+            // The rail begins under the title bar: the reference keeps the top-left slot
+            // for the brand mark, and a full-height rail painted its home row over it.
+            y: Theme.player-topbar-height;
             width: root.rail-expanded ? Theme.player-rail-expanded-width : Theme.player-rail-compact-width;
-            height: 100%;
+            // Between the bars, like the reference: a full-height rail put its TouchArea
+            // under the control strip, so the previous button opened Settings instead.
+            height: parent.height - Theme.player-topbar-height - root.bar-height;
             background: Theme.bg-elevated;
             z: 29;
             animate width { duration: Theme.motion-base; }
@@ -818,7 +821,6 @@ export component PlayerWindow inherits Window {
             }
 
             VerticalLayout {
-                padding-top: Theme.space-2;
                 padding-left: Theme.space-1;
                 padding-right: Theme.space-1;
                 spacing: 0px;
@@ -874,16 +876,6 @@ export component PlayerWindow inherits Window {
                     label: root.rail-label-add;
                     muted: true;
                     clicked => { root.open-media-dialog(); }
-                }
-
-                Rectangle { vertical-stretch: 1; }
-
-                RailRow {
-                    compact: !root.rail-expanded;
-                    icon: @image-url("icons/figma/settings.png");
-                    label: root.rail-label-settings;
-                    muted: true;
-                    clicked => { root.toggle-settings(); }
                 }
             }
         }
