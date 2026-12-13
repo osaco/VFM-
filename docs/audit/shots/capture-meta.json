@@ -1,20 +1,32 @@
 {
   "player": {
     "captured_size": [
-      1920,
-      1080
+      2400,
+      1350
     ],
     "dpi_scale": 1.25,
-    "mode": "fullscreen-client",
-    "downscale_factor": 1.0
+    "mode": "frame*dpi grid",
+    "downscale_factor": 0.8,
+    "slices": [
+      "x0:0-1920 y0:0-1080",
+      "x-480:480-2400 y0:0-1080",
+      "x0:0-1920 y-270:270-1350",
+      "x-480:480-2400 y-270:270-1350"
+    ],
+    "stitch_overlap_mean_abs_diff": 0.0
   },
   "settings-general": {
     "captured_size": [
-      1348,
-      1080
+      1310,
+      1081
     ],
     "dpi_scale": 1.25,
-    "mode": "clamped-to-screen",
-    "downscale_factor": 0.7997
+    "mode": "frame*dpi grid",
+    "downscale_factor": 0.8,
+    "slices": [
+      "x0:0-1310 y0:0-1080",
+      "x0:0-1310 y-1:1-1081"
+    ],
+    "stitch_overlap_mean_abs_diff": 0.0
   }
 }
