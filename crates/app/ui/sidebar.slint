@@ -58,6 +58,8 @@ export struct SidebarState {
     subtitle-position-label: string,
     subtitle-outline-label: string,
     subtitle-relative: bool,
+    subtitle-bold: bool,
+    subtitle-align: int,
     subtitle-timeline: bool,
     subtitle-track-index: int,
     subtitle-language-index: int,
@@ -310,6 +312,35 @@ component ToggleRow inherits Rectangle {
     }
 }
 
+/// One compact appearance button (bold / alignment) under the outline slider.
+component SubtitleStyleButton inherits Rectangle {
+    in property <string> glyph: "";
+    in property <bool> active: false;
+    callback picked();
+
+    width: 44px;
+    height: 26px;
+    border-radius: Theme.radius-sm;
+    background: root.active ? Theme.accent-soft : Theme.bg-control;
+    border-width: Theme.border-width;
+    border-color: root.active ? Theme.accent : Theme.border-default;
+
+    Text {
+        width: 100%; height: 100%;
+        text: root.glyph;
+        color: root.active ? Theme.accent : Theme.text-body;
+        font-family: Theme.font;
+        font-size: Theme.text-2;
+        font-weight: 800;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea {
+        width: 100%; height: 100%;
+        clicked => { root.picked(); }
+    }
+}
+
 component SidebarTab inherits Rectangle {
     in property <string> label;
     in property <bool> active;
@@ -396,6 +427,8 @@ export component RightSidebar inherits Rectangle {
     in-out property <string> subtitle-position-label <=> root.state.subtitle-position-label;
     in-out property <string> subtitle-outline-label <=> root.state.subtitle-outline-label;
     in-out property <bool> subtitle-relative <=> root.state.subtitle-relative;
+    in-out property <bool> subtitle-bold <=> root.state.subtitle-bold;
+    in-out property <int> subtitle-align <=> root.state.subtitle-align;
     in-out property <bool> subtitle-timeline <=> root.state.subtitle-timeline;
     in-out property <int> subtitle-track-index <=> root.state.subtitle-track-index;
     in-out property <int> subtitle-language-index <=> root.state.subtitle-language-index;
@@ -621,6 +654,50 @@ export component RightSidebar inherits Rectangle {
                 }
                 if root.appearance-open: VerticalLayout {
                     spacing: Theme.space-2;
+                    Text {
+                        text: Strings.s_sidebar_subtitle_style;
+                        color: Theme.text-body;
+                        font-family: Theme.font;
+                        font-size: Theme.text-2;
+                        horizontal-alignment: Theme.rtl ? right : left;
+                    }
+                    // Weight and alignment: the same two choices the previous MAINE
+                    // sidebar exposed, kept as glyphs so they fit a 340px panel.
+                    HorizontalLayout {
+                        spacing: Theme.space-2;
+                        SubtitleStyleButton {
+                            glyph: "B";
+                            active: root.subtitle-bold;
+                            picked => {
+                                root.subtitle-bold = !root.subtitle-bold;
+                                root.toggle-changed("subtitle.bold", root.subtitle-bold);
+                            }
+                        }
+                        SubtitleStyleButton {
+                            glyph: "L";
+                            active: root.subtitle-align == 1;
+                            picked => {
+                                root.subtitle-align = 1;
+                                root.option-changed("subtitle.align", 1);
+                            }
+                        }
+                        SubtitleStyleButton {
+                            glyph: "C";
+                            active: root.subtitle-align == 0;
+                            picked => {
+                                root.subtitle-align = 0;
+                                root.option-changed("subtitle.align", 0);
+                            }
+                        }
+                        SubtitleStyleButton {
+                            glyph: "R";
+                            active: root.subtitle-align == 2;
+                            picked => {
+                                root.subtitle-align = 2;
+                                root.option-changed("subtitle.align", 2);
+                            }
+                        }
+                    }
                     Text {
                         text: Strings.s_sidebar_subtitle_font;
                         color: Theme.text-body;

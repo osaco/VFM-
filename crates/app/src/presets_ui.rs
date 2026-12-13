@@ -270,6 +270,8 @@ pub fn default_state() -> SidebarState {
         subtitle_font_index: 0,
         subtitle_color_index: 0,
         subtitle_outline_color_index: 0,
+        subtitle_bold: false,
+        subtitle_align: 0,
         subtitle_speed: subtitle_speed_slider(1.0),
         subtitle_duration: subtitle_duration_slider(0),
         subtitle_speed_label: s(""),
@@ -402,6 +404,8 @@ pub fn snapshot_payload(state: &SidebarState) -> PresetPayload {
             font_family: font_family_at(state.subtitle_font_index),
             text_color: color_hex_at(state.subtitle_color_index),
             outline_color: color_hex_at(state.subtitle_outline_color_index),
+            bold: state.subtitle_bold,
+            text_align: state.subtitle_align.clamp(0, 2) as u8,
         },
         audio: AudioPreset {
             delay_ms: audio_delay_ms(state.audio_delay),
@@ -463,6 +467,8 @@ pub fn apply_payload_to_state(state: &mut SidebarState, payload: &PresetPayload)
     state.subtitle_font_index = font_index_for(&payload.subtitle.font_family);
     state.subtitle_color_index = color_index_for(&payload.subtitle.text_color);
     state.subtitle_outline_color_index = color_index_for(&payload.subtitle.outline_color);
+    state.subtitle_bold = payload.subtitle.bold;
+    state.subtitle_align = i32::from(payload.subtitle.text_align.min(2));
 
     state.audio_delay = audio_delay_slider(payload.audio.delay_ms);
     state.eq_index = payload.audio.equalizer_index() as i32;

@@ -188,6 +188,10 @@ export component PlayerWindow inherits Window {
     in-out property <float> subtitle-position: 0.1; // 0 bottom .. 1 top
     /// Font family pushed from the session's Appearance choice; the overlay uses it.
     in-out property <string> subtitle-font-family: "Inter";
+    // Appearance overrides from the sidebar: the ticker pushes these with every cue so
+    // a bold/alignment change is visible immediately, without reloading the file.
+    in-out property <bool> subtitle-bold: false;
+    in-out property <int> subtitle-text-align: 0; // 0 centre, 1 left, 2 right
     in-out property <[string]> audio-track-names;
     in-out property <[string]> subtitle-track-names;
     in-out property <int> audio-track-current: -1;
@@ -664,37 +668,51 @@ export component PlayerWindow inherits Window {
             // Four offset copies form the outline behind the text; the offset is the
             // user-selected width so the outline slider changes the actual rendering.
             Text {
-                x: 0px - root.subtitle-outline-width; y: 0; width: 100%; height: 100%;
+                x: Theme.space-5 - root.subtitle-outline-width; y: 0;
+                width: parent.width - 2 * Theme.space-5; height: 100%;
                 text: root.subtitle-text; color: root.subtitle-outline-color;
-                font-family: root.subtitle-font-family; font-size: root.subtitle-font-size; font-weight: 600;
-                horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap;
+                font-family: root.subtitle-font-family; font-size: root.subtitle-font-size;
+                font-weight: root.subtitle-bold ? 800 : 600;
+                horizontal-alignment: root.subtitle-text-align == 1 ? left : root.subtitle-text-align == 2 ? right : center;
+                vertical-alignment: center; wrap: word-wrap;
             }
             Text {
-                x: root.subtitle-outline-width; y: 0; width: 100%; height: 100%;
+                x: Theme.space-5 + root.subtitle-outline-width; y: 0;
+                width: parent.width - 2 * Theme.space-5; height: 100%;
                 text: root.subtitle-text; color: root.subtitle-outline-color;
-                font-family: root.subtitle-font-family; font-size: root.subtitle-font-size; font-weight: 600;
-                horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap;
+                font-family: root.subtitle-font-family; font-size: root.subtitle-font-size;
+                font-weight: root.subtitle-bold ? 800 : 600;
+                horizontal-alignment: root.subtitle-text-align == 1 ? left : root.subtitle-text-align == 2 ? right : center;
+                vertical-alignment: center; wrap: word-wrap;
             }
             Text {
-                x: 0; y: 0px - root.subtitle-outline-width; width: 100%; height: 100%;
+                x: Theme.space-5; y: 0px - root.subtitle-outline-width;
+                width: parent.width - 2 * Theme.space-5; height: 100%;
                 text: root.subtitle-text; color: root.subtitle-outline-color;
-                font-family: root.subtitle-font-family; font-size: root.subtitle-font-size; font-weight: 600;
-                horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap;
+                font-family: root.subtitle-font-family; font-size: root.subtitle-font-size;
+                font-weight: root.subtitle-bold ? 800 : 600;
+                horizontal-alignment: root.subtitle-text-align == 1 ? left : root.subtitle-text-align == 2 ? right : center;
+                vertical-alignment: center; wrap: word-wrap;
             }
             Text {
-                x: 0; y: root.subtitle-outline-width; width: 100%; height: 100%;
+                x: Theme.space-5; y: root.subtitle-outline-width;
+                width: parent.width - 2 * Theme.space-5; height: 100%;
                 text: root.subtitle-text; color: root.subtitle-outline-color;
-                font-family: root.subtitle-font-family; font-size: root.subtitle-font-size; font-weight: 600;
-                horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap;
+                font-family: root.subtitle-font-family; font-size: root.subtitle-font-size;
+                font-weight: root.subtitle-bold ? 800 : 600;
+                horizontal-alignment: root.subtitle-text-align == 1 ? left : root.subtitle-text-align == 2 ? right : center;
+                vertical-alignment: center; wrap: word-wrap;
             }
             Text {
-                x: 0; y: 0; width: 100%; height: 100%;
+                x: Theme.space-5; y: 0; width: parent.width - 2 * Theme.space-5; height: 100%;
                 text: root.subtitle-text;
                 color: root.subtitle-color;
-                font-family: Theme.font;
+                // The main glyphs must use the same family as the outline copies; using
+                // Theme.font here silently ignored the Font dropdown.
+                font-family: root.subtitle-font-family;
                 font-size: root.subtitle-font-size;
-                font-weight: 600;
-                horizontal-alignment: center;
+                font-weight: root.subtitle-bold ? 800 : 600;
+                horizontal-alignment: root.subtitle-text-align == 1 ? left : root.subtitle-text-align == 2 ? right : center;
                 vertical-alignment: center;
                 wrap: word-wrap;
             }

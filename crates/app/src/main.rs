@@ -2366,6 +2366,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let updated = presets_ui::snapshot_payload(&state);
                         updated.apply_to_subtitle_session(&mut sc.lock().unwrap().session);
                     }
+                    "subtitle.bold" => {
+                        state.subtitle_bold = value;
+                        let updated = presets_ui::snapshot_payload(&state);
+                        updated.apply_to_subtitle_session(&mut sc.lock().unwrap().session);
+                    }
                     "subtitle.timeline" => state.subtitle_timeline = value,
                     "video.posterize" => state.video_posterize_on = value,
                     "video.flip-h" => state.flip_h = value,
@@ -2418,10 +2423,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = p.set_aspect_ratio(video.aspect_cstr());
                     }
                     "video.rotation" => state.rotation_index = index,
-                    "subtitle.font" | "subtitle.color" | "subtitle.outline-color" => {
+                    "subtitle.font"
+                    | "subtitle.color"
+                    | "subtitle.outline-color"
+                    | "subtitle.align" => {
                         match key.as_str() {
                             "subtitle.font" => state.subtitle_font_index = index,
                             "subtitle.color" => state.subtitle_color_index = index,
+                            "subtitle.align" => state.subtitle_align = index.clamp(0, 2),
                             _ => state.subtitle_outline_color_index = index,
                         }
                         let updated = presets_ui::snapshot_payload(&state);
@@ -2828,48 +2837,86 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 push_eq_bands(&u, &snapshot);
             });
         }
-        // External subtitle loader: discover matching files or show the friendly empty state.
+        // External subtitle loader: a native file picker. The previous button only
+        // discovered a same-stem sidecar and did nothing when none existed; picking a file
+        // is explicit, while sidecars are still auto-discovered when media opens.
         {
             let ui_w = ui.as_weak();
             let sc = Arc::clone(&subtitles);
+            let player = Arc::clone(&player);
             let current = Arc::clone(&current_path);
             let store = settings.clone();
+            let al = Arc::clone(&audio_track_list);
+            let sl = Arc::clone(&subtitle_track_list);
+            let langs = Arc::clone(&subtitle_languages);
+            let pending = Arc::clone(&pending_subtitle);
             ui.on_load_subtitles(move || {
-                let path = current.lock().unwrap().clone();
-                if !path.exists() {
-                    return;
-                }
-                let state = store.get();
-                let preferred = vfm_core::language_order(&state.subtitle_language_order);
-                let encoding = state.subtitle_encoding.clone();
-                drop(state);
-                let found = subtitles_ui::discover_subtitles_preferred(&path, &preferred);
-                if let Some(f) = found.first().cloned() {
-                    let mut sc = sc.lock().unwrap();
-                    match sc.load_with_encoding(&f, &encoding) {
-                        Ok(n) => {
-                            sc.session.enabled = true;
-                            if let Some(u) = ui_w.upgrade() {
-                                u.set_subtitle_line_count(1);
-                                u.set_subtitle_text("".into());
-                                u.set_subtitle_empty(false);
-                            }
-                            log::info!("VFM loaded {n} cue(s) from {}", f.display());
-                            drop(sc);
-                            let name = f
-                                .file_name()
-                                .map(|s| s.to_string_lossy().into_owned())
-                                .unwrap_or_else(|| f.display().to_string());
-                            osd_named(&ui_w, "subtitle.loaded", &name);
-                        }
-                        Err(e) => {
-                            drop(sc);
-                            log::error!("subtitle load failed: {e}");
-                            osd_message(&ui_w, "drop.open-failed");
-                        }
+                let language = i18n::ui_language();
+                let picked = match vfm_platform::pick_files(
+                    i18n::translate(language, "sidebar.subtitle.add"),
+                    i18n::translate(language, "subtitle.files"),
+                    &["srt", "vtt", "ass", "ssa"],
+                ) {
+                    Ok(list) => list,
+                    Err(e) => {
+                        log::error!("subtitle picker failed: {e}");
+                        return;
                     }
-                } else if let Some(u) = ui_w.upgrade() {
-                    u.set_subtitle_empty(true);
+                };
+                let Some(path) = picked.into_iter().next() else {
+                    return;
+                };
+                let encoding = store.get().subtitle_encoding.clone();
+                let mut controller = sc.lock().unwrap();
+                match controller.load_with_encoding(&path, &encoding) {
+                    Ok(cues) => {
+                        controller.session.enabled = true;
+                        // Start from the appearance the panel is showing instead of the
+                        // authored defaults, so a loaded file immediately matches the UI.
+                        if let Some(u) = ui_w.upgrade() {
+                            let payload = presets_ui::snapshot_payload(&u.get_sidebar_state());
+                            payload.apply_to_subtitle_session(&mut controller.session);
+                        }
+                        drop(controller);
+                        // The overlay renders external files; stop libVLC from drawing an
+                        // embedded track on top of it.
+                        player.set_subtitle_track(-1);
+                        if let Some(u) = ui_w.upgrade() {
+                            u.set_subtitle_line_count(1);
+                            u.set_subtitle_text("".into());
+                            u.set_subtitle_empty(false);
+                            refresh_track_models(&u, &player, &al, &sl, &langs);
+                        }
+                        log::info!("VFM loaded {cues} cue(s) from {}", path.display());
+                        let name = path
+                            .file_name()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| path.display().to_string());
+                        let has_media = current.lock().unwrap().exists();
+                        // With no media open the controller is replaced when playback
+                        // starts, so remember the choice the same way drag/drop does.
+                        if !has_media {
+                            *pending.lock().unwrap() = Some(path.clone());
+                        }
+                        osd_named(
+                            &ui_w,
+                            if has_media {
+                                "drop.subtitle-added"
+                            } else {
+                                "drop.subtitle-pending"
+                            },
+                            &name,
+                        );
+                    }
+                    Err(e) => {
+                        drop(controller);
+                        let name = path
+                            .file_name()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| path.display().to_string());
+                        log::error!("subtitle load failed for {}: {e}", path.display());
+                        osd_named(&ui_w, "drop.open-failed", &format!("{name}: {e}"));
+                    }
                 }
             });
         }
@@ -3784,6 +3831,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 ));
                                 u.set_subtitle_outline_width(cue.style.outline.max(0.0));
                                 u.set_subtitle_position(cue.style.position);
+                                u.set_subtitle_bold(cue.style.bold);
+                                u.set_subtitle_text_align(i32::from(cue.style.text_align));
                             } else {
                                 u.set_subtitle_line_count(1);
                                 u.set_subtitle_text("".into());
@@ -6160,7 +6209,11 @@ fn load_dropped_subtitle(
     match sc.load_with_encoding(path, encoding) {
         Ok(cues) => {
             sc.session.enabled = true;
+            // A dropped file inherits the appearance the panel is showing; loading a new
+            // track must not silently reset the user's bold/outline/alignment choices.
             if let Some(u) = ui.upgrade() {
+                let payload = presets_ui::snapshot_payload(&u.get_sidebar_state());
+                payload.apply_to_subtitle_session(&mut sc.session);
                 u.set_subtitle_line_count(1);
                 u.set_subtitle_text("".into());
                 u.set_subtitle_empty(false);

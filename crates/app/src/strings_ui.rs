@@ -195,6 +195,9 @@ pub fn apply_gallery(ui: &GalleryWindow, language: Language) {
     strings.set_s_tracks_subtitles(i18n::translate(language, "tracks.subtitles").into());
     strings.set_s_tracks_track(i18n::translate(language, "tracks.track").into());
     strings.set_s_subtitle_external(i18n::translate(language, "subtitle.external").into());
+    strings.set_s_subtitle_files(i18n::translate(language, "subtitle.files").into());
+    strings
+        .set_s_sidebar_subtitle_style(i18n::translate(language, "sidebar.subtitle.style").into());
     strings.set_s_subtitle_size(i18n::translate(language, "subtitle.size").into());
     strings.set_s_subtitle_delay(i18n::translate(language, "subtitle.delay").into());
     strings.set_s_subtitle_position(i18n::translate(language, "subtitle.position").into());
@@ -401,6 +404,7 @@ pub fn apply_gallery(ui: &GalleryWindow, language: Language) {
     strings.set_s_opensubtitles_empty(i18n::translate(language, "opensubtitles.empty").into());
     strings
         .set_s_opensubtitles_need_key(i18n::translate(language, "opensubtitles.need-key").into());
+    strings.set_s_opensubtitles_failed(i18n::translate(language, "opensubtitles.failed").into());
     strings.set_s_continue_title(i18n::translate(language, "continue.title").into());
     strings.set_s_continue_resume(i18n::translate(language, "continue.resume").into());
     strings.set_s_continue_restart(i18n::translate(language, "continue.restart").into());
@@ -1175,6 +1179,9 @@ pub fn apply_player(ui: &PlayerWindow, language: Language) {
     strings.set_s_tracks_subtitles(i18n::translate(language, "tracks.subtitles").into());
     strings.set_s_tracks_track(i18n::translate(language, "tracks.track").into());
     strings.set_s_subtitle_external(i18n::translate(language, "subtitle.external").into());
+    strings.set_s_subtitle_files(i18n::translate(language, "subtitle.files").into());
+    strings
+        .set_s_sidebar_subtitle_style(i18n::translate(language, "sidebar.subtitle.style").into());
     strings.set_s_subtitle_size(i18n::translate(language, "subtitle.size").into());
     strings.set_s_subtitle_delay(i18n::translate(language, "subtitle.delay").into());
     strings.set_s_subtitle_position(i18n::translate(language, "subtitle.position").into());
@@ -1381,6 +1388,7 @@ pub fn apply_player(ui: &PlayerWindow, language: Language) {
     strings.set_s_opensubtitles_empty(i18n::translate(language, "opensubtitles.empty").into());
     strings
         .set_s_opensubtitles_need_key(i18n::translate(language, "opensubtitles.need-key").into());
+    strings.set_s_opensubtitles_failed(i18n::translate(language, "opensubtitles.failed").into());
     strings.set_s_continue_title(i18n::translate(language, "continue.title").into());
     strings.set_s_continue_resume(i18n::translate(language, "continue.resume").into());
     strings.set_s_continue_restart(i18n::translate(language, "continue.restart").into());
@@ -2155,6 +2163,9 @@ pub fn apply_pip(ui: &PipWindow, language: Language) {
     strings.set_s_tracks_subtitles(i18n::translate(language, "tracks.subtitles").into());
     strings.set_s_tracks_track(i18n::translate(language, "tracks.track").into());
     strings.set_s_subtitle_external(i18n::translate(language, "subtitle.external").into());
+    strings.set_s_subtitle_files(i18n::translate(language, "subtitle.files").into());
+    strings
+        .set_s_sidebar_subtitle_style(i18n::translate(language, "sidebar.subtitle.style").into());
     strings.set_s_subtitle_size(i18n::translate(language, "subtitle.size").into());
     strings.set_s_subtitle_delay(i18n::translate(language, "subtitle.delay").into());
     strings.set_s_subtitle_position(i18n::translate(language, "subtitle.position").into());
@@ -2361,6 +2372,7 @@ pub fn apply_pip(ui: &PipWindow, language: Language) {
     strings.set_s_opensubtitles_empty(i18n::translate(language, "opensubtitles.empty").into());
     strings
         .set_s_opensubtitles_need_key(i18n::translate(language, "opensubtitles.need-key").into());
+    strings.set_s_opensubtitles_failed(i18n::translate(language, "opensubtitles.failed").into());
     strings.set_s_continue_title(i18n::translate(language, "continue.title").into());
     strings.set_s_continue_resume(i18n::translate(language, "continue.resume").into());
     strings.set_s_continue_restart(i18n::translate(language, "continue.restart").into());
@@ -3135,6 +3147,9 @@ pub fn apply_library(ui: &LibraryWindow, language: Language) {
     strings.set_s_tracks_subtitles(i18n::translate(language, "tracks.subtitles").into());
     strings.set_s_tracks_track(i18n::translate(language, "tracks.track").into());
     strings.set_s_subtitle_external(i18n::translate(language, "subtitle.external").into());
+    strings.set_s_subtitle_files(i18n::translate(language, "subtitle.files").into());
+    strings
+        .set_s_sidebar_subtitle_style(i18n::translate(language, "sidebar.subtitle.style").into());
     strings.set_s_subtitle_size(i18n::translate(language, "subtitle.size").into());
     strings.set_s_subtitle_delay(i18n::translate(language, "subtitle.delay").into());
     strings.set_s_subtitle_position(i18n::translate(language, "subtitle.position").into());
@@ -3341,6 +3356,7 @@ pub fn apply_library(ui: &LibraryWindow, language: Language) {
     strings.set_s_opensubtitles_empty(i18n::translate(language, "opensubtitles.empty").into());
     strings
         .set_s_opensubtitles_need_key(i18n::translate(language, "opensubtitles.need-key").into());
+    strings.set_s_opensubtitles_failed(i18n::translate(language, "opensubtitles.failed").into());
     strings.set_s_continue_title(i18n::translate(language, "continue.title").into());
     strings.set_s_continue_resume(i18n::translate(language, "continue.resume").into());
     strings.set_s_continue_restart(i18n::translate(language, "continue.restart").into());
@@ -4115,6 +4131,9 @@ pub fn apply_settings(ui: &SettingsWindow, language: Language) {
     strings.set_s_tracks_subtitles(i18n::translate(language, "tracks.subtitles").into());
     strings.set_s_tracks_track(i18n::translate(language, "tracks.track").into());
     strings.set_s_subtitle_external(i18n::translate(language, "subtitle.external").into());
+    strings.set_s_subtitle_files(i18n::translate(language, "subtitle.files").into());
+    strings
+        .set_s_sidebar_subtitle_style(i18n::translate(language, "sidebar.subtitle.style").into());
     strings.set_s_subtitle_size(i18n::translate(language, "subtitle.size").into());
     strings.set_s_subtitle_delay(i18n::translate(language, "subtitle.delay").into());
     strings.set_s_subtitle_position(i18n::translate(language, "subtitle.position").into());
@@ -4321,6 +4340,7 @@ pub fn apply_settings(ui: &SettingsWindow, language: Language) {
     strings.set_s_opensubtitles_empty(i18n::translate(language, "opensubtitles.empty").into());
     strings
         .set_s_opensubtitles_need_key(i18n::translate(language, "opensubtitles.need-key").into());
+    strings.set_s_opensubtitles_failed(i18n::translate(language, "opensubtitles.failed").into());
     strings.set_s_continue_title(i18n::translate(language, "continue.title").into());
     strings.set_s_continue_resume(i18n::translate(language, "continue.resume").into());
     strings.set_s_continue_restart(i18n::translate(language, "continue.restart").into());
@@ -5095,6 +5115,9 @@ pub fn apply_onboarding(ui: &OnboardingWindow, language: Language) {
     strings.set_s_tracks_subtitles(i18n::translate(language, "tracks.subtitles").into());
     strings.set_s_tracks_track(i18n::translate(language, "tracks.track").into());
     strings.set_s_subtitle_external(i18n::translate(language, "subtitle.external").into());
+    strings.set_s_subtitle_files(i18n::translate(language, "subtitle.files").into());
+    strings
+        .set_s_sidebar_subtitle_style(i18n::translate(language, "sidebar.subtitle.style").into());
     strings.set_s_subtitle_size(i18n::translate(language, "subtitle.size").into());
     strings.set_s_subtitle_delay(i18n::translate(language, "subtitle.delay").into());
     strings.set_s_subtitle_position(i18n::translate(language, "subtitle.position").into());
@@ -5301,6 +5324,7 @@ pub fn apply_onboarding(ui: &OnboardingWindow, language: Language) {
     strings.set_s_opensubtitles_empty(i18n::translate(language, "opensubtitles.empty").into());
     strings
         .set_s_opensubtitles_need_key(i18n::translate(language, "opensubtitles.need-key").into());
+    strings.set_s_opensubtitles_failed(i18n::translate(language, "opensubtitles.failed").into());
     strings.set_s_continue_title(i18n::translate(language, "continue.title").into());
     strings.set_s_continue_resume(i18n::translate(language, "continue.resume").into());
     strings.set_s_continue_restart(i18n::translate(language, "continue.restart").into());
@@ -6075,6 +6099,9 @@ pub fn apply_open(ui: &OpenMediaWindow, language: Language) {
     strings.set_s_tracks_subtitles(i18n::translate(language, "tracks.subtitles").into());
     strings.set_s_tracks_track(i18n::translate(language, "tracks.track").into());
     strings.set_s_subtitle_external(i18n::translate(language, "subtitle.external").into());
+    strings.set_s_subtitle_files(i18n::translate(language, "subtitle.files").into());
+    strings
+        .set_s_sidebar_subtitle_style(i18n::translate(language, "sidebar.subtitle.style").into());
     strings.set_s_subtitle_size(i18n::translate(language, "subtitle.size").into());
     strings.set_s_subtitle_delay(i18n::translate(language, "subtitle.delay").into());
     strings.set_s_subtitle_position(i18n::translate(language, "subtitle.position").into());
@@ -6281,6 +6308,7 @@ pub fn apply_open(ui: &OpenMediaWindow, language: Language) {
     strings.set_s_opensubtitles_empty(i18n::translate(language, "opensubtitles.empty").into());
     strings
         .set_s_opensubtitles_need_key(i18n::translate(language, "opensubtitles.need-key").into());
+    strings.set_s_opensubtitles_failed(i18n::translate(language, "opensubtitles.failed").into());
     strings.set_s_continue_title(i18n::translate(language, "continue.title").into());
     strings.set_s_continue_resume(i18n::translate(language, "continue.resume").into());
     strings.set_s_continue_restart(i18n::translate(language, "continue.restart").into());
@@ -7055,6 +7083,9 @@ pub fn apply_customize(ui: &CustomizeWindow, language: Language) {
     strings.set_s_tracks_subtitles(i18n::translate(language, "tracks.subtitles").into());
     strings.set_s_tracks_track(i18n::translate(language, "tracks.track").into());
     strings.set_s_subtitle_external(i18n::translate(language, "subtitle.external").into());
+    strings.set_s_subtitle_files(i18n::translate(language, "subtitle.files").into());
+    strings
+        .set_s_sidebar_subtitle_style(i18n::translate(language, "sidebar.subtitle.style").into());
     strings.set_s_subtitle_size(i18n::translate(language, "subtitle.size").into());
     strings.set_s_subtitle_delay(i18n::translate(language, "subtitle.delay").into());
     strings.set_s_subtitle_position(i18n::translate(language, "subtitle.position").into());
@@ -7261,6 +7292,7 @@ pub fn apply_customize(ui: &CustomizeWindow, language: Language) {
     strings.set_s_opensubtitles_empty(i18n::translate(language, "opensubtitles.empty").into());
     strings
         .set_s_opensubtitles_need_key(i18n::translate(language, "opensubtitles.need-key").into());
+    strings.set_s_opensubtitles_failed(i18n::translate(language, "opensubtitles.failed").into());
     strings.set_s_continue_title(i18n::translate(language, "continue.title").into());
     strings.set_s_continue_resume(i18n::translate(language, "continue.resume").into());
     strings.set_s_continue_restart(i18n::translate(language, "continue.restart").into());
