@@ -47,6 +47,8 @@ pub struct SubtitleStyle {
     pub italic: bool,
     /// 0.0 = bottom of screen, 1.0 = top.
     pub position: f32,
+    /// Horizontal alignment: 0 = centre, 1 = left, 2 = right.
+    pub text_align: u8,
 }
 
 impl Default for SubtitleStyle {
@@ -61,6 +63,7 @@ impl Default for SubtitleStyle {
             bold: false,
             italic: false,
             position: 0.1,
+            text_align: 0,
         }
     }
 }
@@ -629,6 +632,12 @@ pub struct SubtitleSession {
     pub text_color: Option<(u8, u8, u8)>,
     /// Overrides the authored outline colour when set.
     pub outline_color: Option<(u8, u8, u8)>,
+    /// Bold text override from the Appearance panel.
+    pub bold: bool,
+    /// Outline width override in pixels; 0 disables the outline.
+    pub outline: f32,
+    /// Horizontal alignment override: 0 = centre, 1 = left, 2 = right.
+    pub text_align: u8,
 }
 
 impl Default for SubtitleSession {
@@ -646,6 +655,9 @@ impl Default for SubtitleSession {
             font_family: None,
             text_color: None,
             outline_color: None,
+            bold: false,
+            outline: 1.0,
+            text_align: 0,
         }
     }
 }
@@ -729,6 +741,9 @@ impl SubtitleSession {
         if let Some(color) = self.outline_color {
             style.outline_color = color;
         }
+        style.bold = self.bold;
+        style.outline = self.outline.max(0.0);
+        style.text_align = self.text_align.min(2);
         let scale = |ms: i64| -> i64 { self.delay_ms + ((ms as f32) / speed).round() as i64 };
         Some(TimedCue {
             index: source.index,
@@ -1051,6 +1066,24 @@ mod tests {
         assert!((cue.style.position - 0.3).abs() < f32::EPSILON);
         assert_eq!(session.cues()[0].style.relative_size, 1.0);
         assert!((session.cues()[0].style.position - 0.1).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn subtitle_session_applies_bold_outline_and_alignment_overrides() {
+        let mut session = SubtitleSession::from_text(
+            "1\n00:00:01,000 --> 00:00:03,000\nHello\n",
+            SubtitleFormat::Srt,
+        );
+        session.bold = true;
+        session.outline = 2.5;
+        session.text_align = 2;
+        let cue = session.active_at(2_000).expect("cue visible");
+        assert!(cue.style.bold);
+        assert_eq!(cue.style.outline, 2.5);
+        assert_eq!(cue.style.text_align, 2);
+        // The override is clamped to the documented 0..=2 alignment range.
+        session.text_align = 9;
+        assert_eq!(session.active_at(2_000).unwrap().style.text_align, 2);
     }
 
     #[test]

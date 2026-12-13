@@ -52,6 +52,10 @@ pub struct SubtitlePreset {
     pub text_color: String,
     /// Outline colour as `#rrggbb`; empty means "as authored".
     pub outline_color: String,
+    /// Bold text override.
+    pub bold: bool,
+    /// Horizontal alignment override: 0 = centre, 1 = left, 2 = right.
+    pub text_align: u8,
 }
 
 impl Default for SubtitlePreset {
@@ -70,6 +74,8 @@ impl Default for SubtitlePreset {
             font_family: String::new(),
             text_color: String::new(),
             outline_color: String::new(),
+            bold: false,
+            text_align: 0,
         }
     }
 }
@@ -216,6 +222,9 @@ impl PresetPayload {
             Some(self.subtitle.font_family.clone()).filter(|f| !f.trim().is_empty());
         session.text_color = parse_hex_rgb(&self.subtitle.text_color);
         session.outline_color = parse_hex_rgb(&self.subtitle.outline_color);
+        session.bold = self.subtitle.bold;
+        session.outline = self.subtitle.outline.clamp(0.0, 4.0);
+        session.text_align = self.subtitle.text_align.min(2);
     }
 }
 
@@ -516,6 +525,9 @@ mod tests {
         payload.subtitle.precise_size = true;
         payload.subtitle.precise_size_px = 42.0;
         payload.subtitle.position = 0.6;
+        payload.subtitle.bold = true;
+        payload.subtitle.text_align = 2;
+        payload.subtitle.outline = 3.0;
         let mut session = SubtitleSession::from_text(
             "1\n00:00:00,000 --> 00:00:02,000\nhello\n",
             crate::SubtitleFormat::Srt,
@@ -526,6 +538,23 @@ mod tests {
         assert!(session.override_size);
         assert_eq!(session.base_size_px, 42.0);
         assert!((session.position_offset - 0.5).abs() < 0.001);
+        let cue = session.active_at(500).expect("cue is visible at t=0.5s");
+        assert!(cue.style.bold);
+        assert_eq!(cue.style.text_align, 2);
+        assert_eq!(cue.style.outline, 3.0);
         assert_eq!(session.cues()[0], before);
+    }
+
+    #[test]
+    fn old_presets_without_the_new_appearance_fields_still_load() {
+        // Presets written before bold/alignment existed must keep working; serde(default)
+        // fills the new keys instead of rejecting the whole payload.
+        let json = r#"{"enabled":true,"delay_ms":0,"size_scale":1.0,"precise_size":false,
+            "precise_size_px":28.0,"position":0.1,"outline":1.0,"default_language":"Auto",
+            "speed":1.0,"duration_ms":0,"font_family":"","text_color":"",
+            "outline_color":""}"#;
+        let preset: SubtitlePreset = serde_json::from_str(json).unwrap();
+        assert!(!preset.bold);
+        assert_eq!(preset.text_align, 0);
     }
 }
