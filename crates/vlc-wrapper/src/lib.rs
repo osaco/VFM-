@@ -180,7 +180,16 @@ unsafe impl Sync for MediaPlayer {}
 
 impl Instance {
     pub fn new() -> Result<Self, VlcError> {
-        Self::with_args(&["--no-video-title-show", "--no-osd", "--quiet"])
+        // VFM discovers external subtitles itself (language order, encoding, OSD). Letting
+        // libVLC also auto-attach same-stem sidecars drew every cue twice: once into the
+        // video frames by libVLC and once by the Slint overlay. Embedded tracks are
+        // unaffected; they are still selectable from the track list.
+        Self::with_args(&[
+            "--no-video-title-show",
+            "--no-osd",
+            "--quiet",
+            "--no-sub-autodetect-file",
+        ])
     }
 
     /// Create an instance with explicit libVLC options. Used by the headless seek-thumbnail
