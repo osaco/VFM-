@@ -23,6 +23,8 @@
 /tools/_*.py
 /tools/__pycache__/
 /docs/compare/_*
+# Per-slice captures from the stitched screenshot path: input to the stitched shot, not a deliverable.
+/docs/audit/shots/*-slices/
 /testdata/_*
 /testdata/audit-*/
 

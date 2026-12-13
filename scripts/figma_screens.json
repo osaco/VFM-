@@ -2,8 +2,9 @@
   "schema": 1,
   "description": "One fixed comparison policy per screen: declared logical frame size, declared masks, declared negatives. Shared by every VFM checkout so scores are comparable.",
   "policy": {
-    "version": "2026-12-03.1",
-    "viewport": "App window is set to the declared logical frame size, captured at the host DPI factor and downscaled by exactly that factor, so the layout is rendered at the frame's logical size and the final image is frame-sized.",
+    "version": "2026-12-13.1",
+    "viewport": "App window is set to the declared logical frame size (the reference window content, excluding any export drop-shadow padding), captured at the host DPI factor and downscaled by exactly that factor. Captures larger than the desktop are stitched from window slices. Windowed chrome is compared, never fullscreen chrome.",
+    "reference_crop": "An export may carry drop-shadow padding outside the window; reference_crop trims it in source pixels before the declared scale applies. It is a crop, not a resize.",
     "masking": "Rectangles are excluded on BOTH images (reference and capture) before scoring. No per-image masks.",
     "colour": "sRGB to Rec.601 luma, grayscale.",
     "ssim": "Wang et al. 2004: uniform 11x11 window, C1=(0.01*255)^2, C2=(0.03*255)^2, mean over unmasked pixels.",
@@ -18,10 +19,9 @@
       "reference_scale": 4,
       "frame": [1920, 1080],
       "capture": {
-        "args": ["--fullscreen"],
-        "media": "testdata/1080p60.mp4",
-        "settle_ms": 3500,
-        "fullscreen": true
+        "args": [],
+        "media": "docs/audit/evidence/banking-2026-12-06/clipA.mp4",
+        "settle_ms": 2500
       },
       "masks": [[0, 40, 1920, 986]],
       "mask_reason": "the media stage shows real footage in the app and a design mock in Figma; only chrome is comparable"
@@ -31,11 +31,13 @@
       "label": "Settings - General",
       "reference": "design/Settings - global.png",
       "reference_scale": 3,
-      "frame": [1078, 895],
+      "reference_crop": [45, 21, 3144, 2595],
+      "frame": [1048, 865],
       "capture": {
         "args": ["--settings"],
         "media": null,
-        "settle_ms": 2500
+        "settle_ms": 2500,
+        "window_title": "Settings"
       },
       "masks": [],
       "mask_reason": "whole window is chrome"

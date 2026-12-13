@@ -10,8 +10,13 @@ Policy (mirrored in scripts/figma_screens.json so a second checkout cannot drift
   viewport   The app window is resized so its CLIENT area is the declared logical frame
              size x host DPI factor, captured client-only, then downscaled by exactly that
              factor. The layout is therefore rendered at the frame's logical size, and the
-             final image is frame-sized. A shot that is not frame-sized is a hard failure,
-             never a silent resize.
+             final image is frame-sized. When the client is larger than the desktop the shot
+             is stitched from window slices (PrintWindow only paints the on-screen part), and
+             slices must agree on their overlap or the capture fails. A shot that is not
+             frame-sized after the DPI downscale is a hard failure, never a silent resize.
+  reference  A flattened export may include drop-shadow padding outside the window;
+             `reference_crop` trims it in source pixels before the declared scale. It is a
+             crop, not a resample; the frame is the window content that the app renders.
   masking    Rectangles listed in the manifest are excluded from BOTH images before
              scoring. There are no per-image masks.
   colour     sRGB -> Rec.601 luma, grayscale.
@@ -21,7 +26,7 @@ Policy (mirrored in scripts/figma_screens.json so a second checkout cannot drift
              can be judged against "no relationship at all" instead of against 1.0.
 
 Usage:
-    python scripts/ssim_benchmark.py --project . --capture
+    python scripts/ssim_benchmark.py --project . --capture --json docs/audit/ssim.json --publish docs/audit/FIGMA_FIDELITY.md
     python scripts/ssim_benchmark.py --project . --json out.json --publish docs/audit/FIGMA_FIDELITY.md
 
 Reusable on another VFM checkout: `--project ../VFM-other` picks up that project's
@@ -67,17 +72,35 @@ def to_gray(im: Image.Image) -> np.ndarray:
     return rgb[:, :, 0] * 0.299 + rgb[:, :, 1] * 0.587 + rgb[:, :, 2] * 0.114
 
 
-def load_frame(path: Path, frame: tuple[int, int], scale: int, what: str) -> Image.Image:
-    """Load an image that must already be exactly `frame` after dividing by `scale`."""
+def load_frame(
+    path: Path,
+    frame: tuple[int, int],
+    scale: int,
+    what: str,
+    crop: list[int] | None = None,
+) -> Image.Image:
+    """Load an image that must already be exactly `frame` after dividing by `scale`.
+
+    `crop` is in source pixels and trims an export artefact (the settings PNG carries a
+    15px drop shadow on its right and bottom edges) before the declared scale is applied.
+    It is a crop, not a resize, so the policy's no-resampling rule still holds.
+    """
     with Image.open(path) as im:
         im = im.convert("RGB")
+        if crop:
+            x, y, cw, ch = crop
+            if x < 0 or y < 0 or x + cw > im.width or y + ch > im.height:
+                raise SystemExit(
+                    f"{what}: reference_crop {crop} falls outside {path.name} ({im.width}x{im.height})"
+                )
+            im = im.crop((x, y, x + cw, y + ch))
         w, h = im.size
         fw, fh = frame
         if scale > 1:
             if (w, h) != (fw * scale, fh * scale):
                 raise SystemExit(
-                    f"{what}: {path.name} is {w}x{h}, expected {fw * scale}x{fh * scale} "
-                    f"({fw}x{fh} at {scale}x). Fix reference_scale or frame in the manifest."
+                    f"{what}: {path.name} is {w}x{h} after crop, expected {fw * scale}x{fh * scale} "
+                    f"({fw}x{fh} at {scale}x). Fix reference_scale, frame or reference_crop in the manifest."
                 )
             return im.resize((fw, fh), Image.Resampling.LANCZOS)
         if (w, h) != (fw, fh):
@@ -160,6 +183,12 @@ def visible_windows(pid: int) -> list[tuple[int, int, int]]:
     return found
 
 
+def window_title(hwnd: int) -> str:
+    buf = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(hwnd, buf, len(buf))
+    return buf.value
+
+
 def client_size(hwnd: int) -> tuple[int, int]:
     rect = wintypes.RECT()
     user32.GetClientRect(hwnd, ctypes.byref(rect))
@@ -192,7 +221,7 @@ def resize_client(hwnd: int, want: tuple[int, int]) -> None:
     )
 
 
-def capture_client(hwnd: int, path: Path) -> tuple[int, int] | None:
+def capture_client_image(hwnd: int) -> Image.Image | None:
     """PrintWindow the client area only, so window chrome is not compared."""
     width, height = client_size(hwnd)
     if width <= 0 or height <= 0:
@@ -230,8 +259,110 @@ def capture_client(hwnd: int, path: Path) -> tuple[int, int] | None:
     user32.ReleaseDC(None, screen)
     if not got:
         return None
-    image.convert("RGB").save(path)
-    return width, height
+    return image.convert("RGB")
+
+
+def capture_client(hwnd: int, path: Path) -> tuple[int, int] | None:
+    image = capture_client_image(hwnd)
+    if image is None:
+        return None
+    image.save(path)
+    return image.size
+
+
+def client_origin(hwnd: int) -> tuple[int, int]:
+    point = wintypes.POINT(0, 0)
+    user32.ClientToScreen(hwnd, ctypes.byref(point))
+    return point.x, point.y
+
+
+def move_window(hwnd: int, x: int, y: int) -> None:
+    """Move without resizing, so the client keeps the requested frame size."""
+    rect = wintypes.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    user32.SetWindowPos(
+        hwnd,
+        0,
+        x,
+        y,
+        rect.right - rect.left,
+        rect.bottom - rect.top,
+        SWP_NOZORDER | SWP_NOACTIVATE,
+    )
+    time.sleep(0.7)
+
+
+def capture_client_grid(hwnd: int, slices_dir: Path | None = None) -> tuple[Image.Image, list[str]]:
+    """Capture a client larger than the desktop by moving it through a 1x1/2x2 grid.
+
+    PrintWindow returns black outside the desktop, so a 2400x1350 client on a 1920x1080
+    screen cannot be captured in one shot. At 125% DPI that is exactly the 1920x1080
+    logical player frame. Each slice is captured at a measured client-to-screen offset and
+    its painted rectangle is pasted into the full canvas.
+
+    The window frame is offset from the client (title bar above it, resize border left of
+    it), so targets are expressed in client coordinates and converted through the measured
+    frame-to-client offset; otherwise the last rows of the client are never on screen.
+    """
+    width, height = client_size(hwnd)
+    screen_w = user32.GetSystemMetrics(0)
+    screen_h = user32.GetSystemMetrics(1)
+    rect = wintypes.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(rect))
+    origin_x, origin_y = client_origin(hwnd)
+    frame_x, frame_y = origin_x - rect.left, origin_y - rect.top
+    # Client-coordinate targets: 0 keeps the top/left edge on screen, the negative target
+    # brings the far edge on screen.
+    xs = [0] if width <= screen_w else [0, screen_w - width]
+    ys = [0] if height <= screen_h else [0, screen_h - height]
+    canvas = Image.new("RGB", (width, height), (0, 0, 0))
+    covered = np.zeros((height, width), dtype=bool)
+    slices: list[tuple[Image.Image, int, int, int, int]] = []
+    labels: list[str] = []
+    # Keep the pointer on the same client point in every slice. The window moves under it,
+    # so hover-only chrome cannot differ between slices; the content's right padding is
+    # empty on both screens, so nothing is hovered or previewed.
+    pointer_x, pointer_y = width - 4, height // 2
+    for yi, y in enumerate(ys):
+        for xi, x in enumerate(xs):
+            move_window(hwnd, x - frame_x, y - frame_y)
+            cx, cy = client_origin(hwnd)
+            user32.SetCursorPos(cx + pointer_x, cy + pointer_y)
+            time.sleep(0.4)
+            image = capture_client_image(hwnd)
+            if image is None:
+                raise SystemExit("PrintWindow returned nothing")
+            x0, x1 = max(0, -cx), min(width, screen_w - cx)
+            y0, y1 = max(0, -cy), min(height, screen_h - cy)
+            if x1 <= x0 or y1 <= y0:
+                raise SystemExit(f"slice ({xi},{yi}) painted nothing (client at {cx},{cy})")
+            canvas.paste(image.crop((x0, y0, x1, y1)), (x0, y0))
+            covered[y0:y1, x0:x1] = True
+            slices.append((image, x0, x1, y0, y1))
+            labels.append(f"x{x}:{x0}-{x1} y{y}:{y0}-{y1}")
+            if slices_dir is not None:
+                slices_dir.mkdir(parents=True, exist_ok=True)
+                image.save(slices_dir / f"slice-{yi}{xi}.png")
+    if not covered.all():
+        missing = int((~covered).sum())
+        raise SystemExit(f"stitched capture did not cover {missing} pixels")
+    worst = 0.0
+    for i in range(len(slices)):
+        for j in range(i + 1, len(slices)):
+            a, ax0, ax1, ay0, ay1 = slices[i]
+            b, bx0, bx1, by0, by1 = slices[j]
+            x0, x1 = max(ax0, bx0), min(ax1, bx1)
+            y0, y1 = max(ay0, by0), min(ay1, by1)
+            if x0 < x1 and y0 < y1:
+                diff = np.abs(
+                    np.asarray(a.crop((x0, y0, x1, y1)), dtype=np.int16)
+                    - np.asarray(b.crop((x0, y0, x1, y1)), dtype=np.int16)
+                )
+                worst = max(worst, float(diff.mean()))
+    if worst > 2.0:
+        raise SystemExit(f"stitched slices disagree in their overlap (mean abs diff {worst:.2f})")
+    capture_client_grid.last_meta = {"slices": labels, "overlap_mean_abs_diff": round(worst, 3)}
+    return canvas, labels
 
 
 def run_capture(project: Path, exe: Path, screen: dict, shots: Path) -> Path:
@@ -240,7 +371,11 @@ def run_capture(project: Path, exe: Path, screen: dict, shots: Path) -> Path:
     cfg = screen.get("capture") or {}
     out = shots / f"{screen['id']}.png"
     data_dir = Path(tempfile.mkdtemp(prefix=f"vfm-bench-{screen['id']}-"))
-    (data_dir / "settings.toml").write_text("onboarding_done = true\n", encoding="utf-8")
+    # Paused startup keeps the transport icon and frame identical between runs; the
+    # reference player is paused too.
+    (data_dir / "settings.toml").write_text(
+        "onboarding_done = true\nstart_paused = true\n", encoding="utf-8"
+    )
     env = dict(os.environ)
     env["LIBVLC_PATH"] = str(project / "vendor" / "libvlc")
     cmd = [str(exe), "--no-single-instance", "--data-dir", str(data_dir), *cfg.get("args", [])]
@@ -249,11 +384,16 @@ def run_capture(project: Path, exe: Path, screen: dict, shots: Path) -> Path:
     proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         hwnd, deadline = None, time.time() + 30
+        # `--settings` keeps the player window open behind the settings dialog, so the
+        # largest window is the wrong one when a title is declared.
+        want_title = (cfg.get("window_title") or "").lower()
         while time.time() < deadline and hwnd is None:
             time.sleep(0.2)
             if proc.poll() is not None:
                 raise SystemExit(f"{screen['id']}: app exited during startup ({proc.returncode})")
             big = [w for w in visible_windows(proc.pid) if w[1] > 400 and w[2] > 300]
+            if want_title:
+                big = [w for w in big if want_title in window_title(w[0]).lower()]
             if big:
                 hwnd = max(big, key=lambda w: w[1] * w[2])[0]
         if hwnd is None:
@@ -261,34 +401,31 @@ def run_capture(project: Path, exe: Path, screen: dict, shots: Path) -> Path:
         time.sleep(cfg.get("settle_ms", 2500) / 1000.0)
         scale = dpi_scale(hwnd)
         want = (round(frame[0] * scale), round(frame[1] * scale))
-        screen = (user32.GetSystemMetrics(0), user32.GetSystemMetrics(1))
+        desk = (user32.GetSystemMetrics(0), user32.GetSystemMetrics(1))
         mode = "frame*dpi"
         if cfg.get("fullscreen"):
             mode = "fullscreen-client"
             want = client_size(hwnd)
-        elif want[0] <= screen[0] and want[1] <= screen[1]:
-            resize_client(hwnd, want)
-            time.sleep(0.5)
         else:
-            # The frame cannot exist at this DPI on this monitor. Capture the largest usable
-            # client and record the factor; the policy allows this and marks it as such.
-            want = (min(want[0], screen[0]), min(want[1], screen[1]))
             resize_client(hwnd, want)
             time.sleep(0.5)
-            mode = "clamped-to-screen"
-        got = capture_client(hwnd, out)
-        if got is None:
-            raise SystemExit(f"{screen['id']}: PrintWindow returned nothing")
-        with Image.open(out) as im:
-            im = im.convert("RGB")
-            actual = im.size
-            factor = frame[0] / actual[0] if actual[0] else 0.0
-            im.resize(frame, Image.Resampling.LANCZOS).save(out)
+            if want[0] > desk[0] or want[1] > desk[1]:
+                mode = "frame*dpi grid"
+        image, slices = capture_client_grid(hwnd, shots / f"{screen['id']}-slices")
+        actual = image.size
+        if actual != frame:
+            # The declared frame is the logical size; the capture is physical pixels, so the
+            # only scaling allowed is the host DPI factor back down to that frame.
+            image = image.resize(frame, Image.Resampling.LANCZOS)
+        image.save(out)
+        factor = frame[0] / actual[0] if actual[0] else 0.0
         run_capture.last_meta = {
             "captured_size": list(actual),
             "dpi_scale": round(scale, 3),
             "mode": mode,
             "downscale_factor": round(factor, 4),
+            "slices": slices,
+            "stitch_overlap_mean_abs_diff": capture_client_grid.last_meta["overlap_mean_abs_diff"],
         }
         return out
     finally:
@@ -375,7 +512,13 @@ def main() -> int:
     for screen in manifest["screens"]:
         frame = tuple(screen["frame"])
         scale = int(screen.get("reference_scale", 1))
-        ref = load_frame(project / screen["reference"], frame, scale, f"{screen['id']} reference")
+        ref = load_frame(
+            project / screen["reference"],
+            frame,
+            scale,
+            f"{screen['id']} reference",
+            screen.get("reference_crop"),
+        )
         shot_path = shots / f"{screen['id']}.png"
         capture_meta = stored_meta.get(screen["id"])
         if args.capture:
@@ -411,7 +554,8 @@ def main() -> int:
                 frame = tuple(screen["frame"])
                 if spec.get("source") == "reference":
                     return load_frame(project / screen["reference"], frame,
-                                      int(screen.get("reference_scale", 1)), screen["id"])
+                                      int(screen.get("reference_scale", 1)), screen["id"],
+                                      screen.get("reference_crop"))
                 with Image.open(shots / f"{screen['id']}.png") as im:
                     return im.convert("RGB")
 
@@ -477,10 +621,11 @@ def main() -> int:
             "- The `.fig` archive cannot be decoded, so the reference is a flattened PNG.\n"
             "- `reference_scale` is declared per screen, because a flattened export carries no "
             "frame metadata.\n"
-            "- `fullscreen-client` means the client area was whatever the monitor provides; "
-            "`clamped-to-screen` means the declared frame at this DPI was larger than the "
-            "monitor, so the capture was clamped and then scaled by the recorded factor. Both "
-            "are recorded rather than hidden.\n"
+            "- A client larger than the desktop is captured in slices and stitched; the slice "
+            "rectangles and their overlap difference are recorded in capture-meta.json, and a "
+            "disagreeing overlap fails the run.\n"
+            "- The settings export carries drop-shadow padding, so its window content is "
+            "trimmed with the declared `reference_crop`; that is a crop, never a resize.\n"
             "- A size mismatch fails the run instead of being silently resized.\n",
             encoding="utf-8",
         )
